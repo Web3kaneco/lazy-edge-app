@@ -1,4 +1,4 @@
-// Why a bot is not trading, in plain words (2026-11-20: tonight it
+// Why a bot is not trading, in plain words (the owner, 2026-11-20: tonight it
 // took reading the ledger by hand to find 99 plays stopped by one setting).
 // The facts come from the bot, the engine, this cycle's verdicts (which
 // include the settings checks the ledger leaves out) and today's skips. The

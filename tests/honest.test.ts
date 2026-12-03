@@ -6,7 +6,7 @@ import type { SettledLike } from '../src/shared/results'
 import { comebackOf, nbaLiveEdges } from '../src/main/data/normalize'
 import { preGates, type GateContext } from '../src/main/rules/gates'
 
-// 2026-11-21: chasing the edge keeps buying the losing side, because
+// The owner, 2026-11-21: chasing the edge keeps buying the losing side, because
 // a model hopeful about comebacks makes the trailing team look underpriced.
 // Made up: AAA at BBB, BBB at home.
 const play = (over: Partial<Signal> = {}): Signal => ({

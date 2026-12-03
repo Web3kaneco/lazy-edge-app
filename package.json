@@ -1,7 +1,7 @@
 {
   "name": "lazy-edge-desktop",
   "productName": "Lazy Edge",
-  "version": "0.10.0-beta.2",
+  "version": "0.10.0-beta.13",
   "private": true,
   "description": "Lazy Edge desktop trading. Your keys, your settings, your machine.",
   "author": "Lazy Ventures Inc.",
@@ -14,7 +14,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
     "dist": "electron-vite build && electron-builder --win",
-    "downloads": "node scripts/downloads.mjs"
+    "downloads": "node scripts/downloads.mjs",
+    "nightly": "rolldown -c scripts/nightly.rolldown.mjs --logLevel silent && node node_modules/.cache/nightly/nightly.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "0.133.0",

@@ -1,6 +1,7 @@
 node_modules/
 out/
 dist/
+reports/
 *.log
 .env
 .env.*

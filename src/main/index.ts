@@ -1,4 +1,5 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, shell, type IpcMainInvokeEvent } from 'electron'
+import { generateKeyPairSync } from 'node:crypto'
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { release } from 'node:os'
 import { pathToFileURL } from 'node:url'
@@ -29,6 +30,7 @@ import { checkPlay } from './bots/review'
 import { Desk } from './bots/desk'
 import type { EngineView } from './bots/desktools'
 import { Supervisor } from './bots/supervisor'
+import { ComboPicker } from './combos/picker'
 import { RELEASES_URL, SUPPORT_EMAIL } from './config'
 import { auth } from './data/auth'
 import { lazyedge } from './data/lazyedge'
@@ -38,16 +40,22 @@ import { settingsStore } from './store/settings'
 import { terms } from './store/terms'
 import { vault, type SecretName } from './store/vault'
 import type { KalshiVenue } from './venues/kalshi'
+import { NovigClient } from './venues/novig'
+
+// Novig, read only until its trading phases are built (internal/novig-plan.md).
+const novig = new NovigClient()
 
 // The renderer may write these and nothing else. It can never read one back.
 const WRITABLE_SECRETS: readonly SecretName[] = [
   'kalshi.keyId', 'kalshi.privateKeyPem', 'polymarket.privateKey', 'polymarket.funder',
+  'novig.keyId', 'novig.privateKeyPem', 'novig.environment',
   'ai.anthropic', 'ai.openai', 'ai.xai', 'ai.ollamaUrl'
 ]
 
 let win: BrowserWindow | null = null
 let supervisor: Supervisor
 let desk: Desk
+let picker: ComboPicker
 
 if (!app.requestSingleInstanceLock()) app.quit()
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus() } })
@@ -226,9 +234,49 @@ function registerIpc(): void {
       const local = ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname)
       if (!local && u.protocol !== 'https:') throw new Error('An Ollama server on another machine must use https, or your prompts cross the network unencrypted.')
     }
+    if (name === 'novig.environment' && value !== 'paper' && value !== 'production') throw new Error('The Novig environment is paper or production.')
     await vault.set(name, String(value))
     // New Polymarket key material means the derived API credentials are stale.
     if (name.startsWith('polymarket.')) await vault.remove('polymarket.apiCreds')
+    // Home's Novig card follows a new key at once.
+    if (name.startsWith('novig.')) void supervisor.readNovig(true)
+  })
+  // A Novig key pair made on this computer: the private half goes straight
+  // into the vault and only the public half comes back, to register with
+  // Novig. Replaces any Novig private key already saved.
+  handle('novig:newKey', async () => {
+    const { privateKey, publicKey } = generateKeyPairSync('ed25519')
+    await vault.set('novig.privateKeyPem', privateKey.export({ type: 'pkcs8', format: 'pem' }).toString())
+    return { publicKeyPem: publicKey.export({ type: 'spki', format: 'pem' }).toString(), algorithm: 'Ed25519' }
+  })
+  // The bots' own Novig subaccount and trading key, opened with the pasted
+  // management key. The private half is saved before Novig is asked, so a
+  // subaccount is never opened whose key this computer does not hold.
+  handle('novig:makeTradingKey', async () => {
+    if (vault.get('novig.tradingKeyId')) throw new Error('A Novig trading key is already saved for the bots.')
+    confirmNative('Open a Novig subaccount for the bots?', 'Novig opens a subaccount named "Lazy Edge bots" with a trading key made on this computer. Bots trade only the money you move into it, and only bots with Novig ticked use it.', 'Open it')
+    const { privateKey, publicKey } = generateKeyPairSync('ed25519')
+    await vault.set('novig.tradingKeyPem', privateKey.export({ type: 'pkcs8', format: 'pem' }).toString())
+    const made = await novig.makeTradingKey(publicKey.export({ type: 'spki', format: 'pem' }).toString(), 'Lazy Edge bots')
+    try {
+      await vault.set('novig.tradingKeyId', made.keyId)
+    } catch (err) {
+      throw new Error(`Novig opened the subaccount (trading key ${made.keyId}) but this computer could not save its ID: ${(err as Error).message}`)
+    }
+    void supervisor.readNovig(true)
+    return made
+  })
+  // Money between the Novig cash wallet and the bots' subaccount, only when
+  // the user presses it and confirms the amount.
+  handle('novig:transfer', async (amount: number, direction: string) => {
+    const usd = Math.round(Number(amount) * 100) / 100
+    if (!(usd > 0)) throw new Error('Enter an amount above $0.')
+    const dir = direction === 'defund' ? 'defund' : 'fund'
+    confirmNative(dir === 'fund' ? `Move $${usd.toFixed(2)} to the bots’ Novig subaccount?` : `Move $${usd.toFixed(2)} back to your Novig cash?`,
+      dir === 'fund' ? 'Live bots with Novig ticked can trade this money, up to the Novig cap on the Account screen.' : 'Money in open Novig positions stays there until they settle.', 'Move it')
+    const r = await novig.transfer(usd, dir)
+    void supervisor.readNovig(true)
+    return r
   })
   handle('keys:remove', async (name: SecretName) => {
     if (!WRITABLE_SECRETS.includes(name)) throw new Error(`not a writable secret: ${name}`)
@@ -236,6 +284,7 @@ function registerIpc(): void {
   })
   handle('keys:test', async (target: string) => {
     if (target === 'paper' || target === 'kalshi' || target === 'polymarket') return supervisor.venues[target].test()
+    if (target === 'novig') { const r = await novig.test(); void supervisor.readNovig(true); return r }
     const p = allProviders().find((x) => x.id === target)
     if (!p) throw new Error(`unknown target ${target}`)
     return p.test()
@@ -596,7 +645,21 @@ function registerIpc(): void {
     return draftStrategy(ai(provider), String(sentence), guide, undefined, base)
   })
 
-  handle('ledger:tickets', (days?: number) => ledger.tickets(Math.min(Number(days) || 7, 3650)))
+  // Read only: Kalshi's open positions, named from the ledger.
+  handle('trades:open', () => supervisor.openTrades())
+  // The combo picker. The board and a price only read; Buy is live money and
+  // goes out only from the trader's own Buy, after the terms.
+  const sportOf = (s: unknown): 'NFL' | 'NBA' => (s === 'NBA' ? 'NBA' : 'NFL')
+  const budgetOf = (v: unknown): number => Math.max(0, Math.min(Number(v) || 0, settingsStore.account().accountMaxOpenExposureUsd))
+  handle('combos:board', (sport: string, force?: boolean) => picker.board(sportOf(sport), Boolean(force)))
+  handle('combos:addLeg', (id: string) => picker.addLeg(String(id)))
+  handle('combos:price', (id: string, budgetUsd: number) => picker.price(String(id), budgetOf(budgetUsd)))
+  handle('combos:release', (id: string) => picker.release(String(id)))
+  handle('combos:buy', (ids: unknown, budgetUsd: number) => {
+    terms.require()
+    return picker.buy((Array.isArray(ids) ? ids : []).map(String).slice(0, 12), budgetOf(budgetUsd))
+  })
+  handle('ledger:tickets',(days?: number) => ledger.tickets(Math.min(Number(days) || 7, 3650)))
   handle('accuracy:get', () => accuracy.state())
   // Read only: public Kalshi market data, written to accuracy.json.
   handle('accuracy:run', async () => { await accuracy.run(supervisor.venues.kalshi as KalshiVenue, ledger.tickets(30)); return accuracy.state() })
@@ -673,6 +736,7 @@ app.whenReady().then(async () => {
     return
   }
   supervisor = new Supervisor()
+  picker = new ComboPicker(supervisor)
   desk = new Desk(() => supervisor.state.board, () => supervisor.state.verdicts, () => ({
     account: () => settingsStore.account(),
     engine: () => {

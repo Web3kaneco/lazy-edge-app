@@ -8,6 +8,7 @@ import { NoticeBar } from './Notices'
 import { Account } from './screens/Account'
 import { Board } from './screens/Board'
 import { Bots } from './screens/Bots'
+import { Combos } from './screens/Combos'
 import { Dashboard } from './screens/Dashboard'
 import { Keys } from './screens/Keys'
 import { Ledger } from './screens/Ledger'
@@ -20,17 +21,19 @@ import { Preferences } from './screens/Preferences'
 import { getPrefs, setPrefs, shownTheme, usePrefs } from './prefs'
 import { BrandMark, Segments } from './ui'
 
-// Four screens, each with a few views (the simple app plan, 2026-11-21). The
-// eleven screens of 0.9 all live on, one tap down.
+// A few screens, each with a few views (the simple app plan, 2026-11-21). The
+// eleven screens of 0.9 all live on, one tap down. Combos (2026-12-03) is the
+// hand picked parlay picker, not a bot.
 const SCREENS = {
   Home: ['Today', 'Suggestions'],
   Bots: ['My bots', 'Live board'],
+  Combos: ['NFL', 'NBA'],
   Results: ['Record', 'Every trade'],
   Settings: ['Preferences', 'Keys', 'Account', 'Help', 'Report a problem', 'Terms']
 } as const
 type Screen = keyof typeof SCREENS
 type View = (typeof SCREENS)[Screen][number]
-const ICONS: Record<Screen, string> = { Home: '⌂', Bots: '◎', Results: '▤', Settings: '⚙' }
+const ICONS: Record<Screen, string> = { Home: '⌂', Bots: '◎', Combos: '⧉', Results: '▤', Settings: '⚙' }
 
 export function App() {
   const prefs = usePrefs()
@@ -41,7 +44,7 @@ export function App() {
   const [keyError, setKeyError] = useState('')
   const [tier, setTier] = useState('')
   const [screen, setScreen] = useState<Screen>(() => getPrefs().startScreen)
-  const [views, setViews] = useState<Record<Screen, View>>({ Home: 'Today', Bots: 'My bots', Results: 'Record', Settings: 'Preferences' })
+  const [views, setViews] = useState<Record<Screen, View>>({ Home: 'Today', Bots: 'My bots', Combos: 'NFL', Results: 'Record', Settings: 'Preferences' })
   const go = (s: Screen, v?: View): void => { setScreen(s); if (v) setViews((x) => ({ ...x, [s]: v })) }
   const view = views[screen]
   const [menu, setMenu] = useState(false)
@@ -193,6 +196,7 @@ export function App() {
               {view === 'Suggestions' && <Desk />}
               {view === 'My bots' && <Bots advancedOpen={prefs.advancedOpen} />}
               {view === 'Live board' && <Board engine={engine} />}
+              {(view === 'NFL' || view === 'NBA') && <Combos key={view} sport={view} />}
               {view === 'Record' && <Results />}
               {view === 'Every trade' && <Ledger onReport={(id) => { setReportTicket(id); setReportKind(undefined); go('Settings', 'Report a problem') }} />}
               {view === 'Preferences' && <Preferences />}

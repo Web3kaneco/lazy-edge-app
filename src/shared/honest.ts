@@ -1,4 +1,4 @@
-// The honest chance (2026-11-21): an edge is only money if our chance is
+// The honest chance (the owner, 2026-11-21): an edge is only money if our chance is
 // true at the price. Chasing every edge keeps buying the side that is losing,
 // because a model a little hopeful about comebacks makes the trailing team
 // look underpriced, and it loses more often than the edge says.
@@ -89,6 +89,13 @@ export function calibrate(tickets: SettledLike[]): Map<string, Calibration> {
 }
 
 const pct = (p: number): string => `${Math.round(p * 100)}%`
+
+// The record's cut for one play by lane, side and our raw chance, for callers
+// without a Signal (the combo picker). Null when the record does not lower it.
+export function recordShift(calib: Map<string, Calibration>, lane: string, side: 'favorite' | 'underdog', raw: number): { shift: number; note: string } | null {
+  const c = calib.get(keyOf(lane, side, bandOf(raw)))
+  return c && c.shift < 0 ? { shift: c.shift, note: `your ${side} ${lane.toLowerCase()} plays at ${bandOf(raw)}% won ${pct(c.won)} over ${c.n}` } : null
+}
 
 // Is the play backing the home team? Moneylines say so in their type.
 const backsHome = (s: Signal): boolean | null => (s.signalType === 'BUY_HOME' ? true : s.signalType === 'BUY_AWAY' ? false : null)

@@ -2,7 +2,7 @@
 // night the API's /v1/nba/props named Polymarket's market for each prop, or
 // none, instead of Kalshi's, so no prop reached a bot on a night of eleven
 // games. Kalshi lists every player's ladder per game and stat (KXNBAPTS,
-// KXNBAREB, KXNBAAST); "Deni Avdija: 20+" is YES above 19.5. A prop takes the
+// KXNBAREB, KXNBAAST); "Deni Avdic: 20+" is YES above 19.5. A prop takes the
 // rung for the same player at exactly the API's line, since our chance was
 // worked out for that line and no other. No rung at that line, no trade.
 import { initialKey, kalshiGameCode, nameKey, type KalshiRung } from '@shared/nflcombos'
@@ -14,7 +14,7 @@ const sameLine = (a: number, b: number): boolean => Math.abs(a - b) < 0.01
 const needsMatch = (s: Normalized['signals'][number]): boolean =>
   s.sport === 'NBA' && s.lane === 'PROP' && s.quotes.length === 0 && Boolean(s.prop?.player && s.prop?.stat)
 
-// Each game's Kalshi game code (26NOV27GSWPOR) from any Kalshi NBA game ticker
+// Each game's Kalshi game code (99JAN27GSWPOR) from any Kalshi NBA game ticker
 // the other feeds carry for it.
 export function nbaGameCodes(signals: Normalized['signals']): Map<string, string> {
   const out = new Map<string, string>()

@@ -11,6 +11,8 @@ export interface Quote {
   bid?: number | null
   // Age of the book we just read. Zero means we read it this instant.
   priceAgeS: number
+  // The venue's own fee rate for this contract, where the read gives one.
+  feeRate?: number | null
 }
 
 export interface PlaceResult {
@@ -53,7 +55,8 @@ export interface Venue {
   // A read only call that proves the credentials work, for the keys screen.
   test(): Promise<{ ok: boolean; detail: string }>
   // How the contract settled, from the venue's own record. Null while open.
-  settlement?(contract: string): Promise<ContractSide | null>
+  // The side held is passed for venues whose contract is one outcome (Novig).
+  settlement?(contract: string, side?: ContractSide): Promise<ContractSide | null>
   // Sells contracts the account already holds. Only real venues; paper
   // exits are judged against the book by the supervisor.
   sell?(order: SellOrder): Promise<PlaceResult>

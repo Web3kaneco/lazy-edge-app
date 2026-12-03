@@ -27,6 +27,7 @@ export const DEFAULT_ACCOUNT: AccountSettings = {
   },
   accountDailyDrawdownUsd: 50, // the server engine's UserConfig default
   accountMaxOpenExposureUsd: 200,
+  novigMaxOpenUsd: 25,
   // Off until the user sets it: up 20%, then cash out on a 5 point give back.
   profitLock: { enabled: false, watch: 'live', upPct: 20, trailPct: 5 }
 }

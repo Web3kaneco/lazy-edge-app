@@ -48,7 +48,7 @@ export function matchNflMoneyline(
   if (!teams) return { refuse: `game id ${gameId} names no teams` }
   const away = kalshiNflCode(teams.away)
   const home = kalshiNflCode(teams.home)
-  // KXNFLGAME-26NOV23CINWAS: the date is seven characters, then away and home.
+  // KXNFLGAME-99JAN23CINWAS: the date is seven characters, then away and home.
   const events = new Map<string, KalshiGameMarket[]>()
   for (const m of markets) {
     const tail = m.event_ticker.split('-')[1] ?? ''
@@ -73,7 +73,7 @@ export function matchNflMoneyline(
   return { home: homeT, away: awayT }
 }
 
-// A live NFL player prop from the hot plays (2026-11-23: "get me the
+// A live NFL player prop from the hot plays (2026-11-23: the owner, "get me the
 // props going in NFL"), as the same leg the slips map, so it takes the same
 // Kalshi market: the player's market for the stat, at the rung of the API's
 // line or the nearest easier one within the stat's limit, never a harder one.

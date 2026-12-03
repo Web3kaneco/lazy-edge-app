@@ -87,7 +87,7 @@ const NEEDS: Record<string, string> = {
 }
 
 // One validation problem in plain words: the setting by its screen name, what
-// is wrong, and why it matters (2026-11-21: "need good errors and a
+// is wrong, and why it matters (the owner, 2026-11-21: "need good errors and a
 // report and not just a bunch of code"). Takes a zod issue's shape.
 export interface IssueLike { code: string; path: PropertyKey[]; message: string; minimum?: number | bigint; maximum?: number | bigint; origin?: string; expected?: string }
 export function plainIssue(i: IssueLike): string {

@@ -16,23 +16,31 @@ import { isLimitGate, type HeldBack, type LimitGate } from '@shared/limits'
 import { rulesOf } from '@shared/review'
 import type { AccountSettings, BotSettings, VenueId } from '@shared/schema'
 import { playTags, type BotVerdict, type Signal, type VenueQuote } from '@shared/signal'
-import { REAL_VENUES, type RealVenue } from '@shared/venues'
-import { kalshiGameCode, kalshiRungs, mapLeg, nameKey, NFL_PROP_SERIES, nflSlips, rankSlips, type KalshiRung, type MappedLeg, type Ranked } from '@shared/nflcombos'
-import { calibrate, withHonest, type Calibration } from '@shared/honest'
+import { REAL_VENUES, type NovigReading, type RealVenue } from '@shared/venues'
+import { kalshiGameCode, kalshiRungs, nameKey, rankSlips, type KalshiRung, type Ranked } from '@shared/nflcombos'
+import { calibrate, recordShift, withHonest, type Calibration } from '@shared/honest'
+import { nflGameCodeFrom, ruledSlips } from '../combos/slips'
 import { screen, type Candidate } from '../ai/agent'
 import { accuracy } from './accuracy'
 import { ai } from '../ai/registry'
 import { lazyedge, NotSignedInError, PlanInactiveError } from '../data/lazyedge'
 import { matchupOf, mlbEdges, nflBoardPhase, nflInfoToKalshi, nbaLiveEdges, nbaPicks, nbaProps, nbaRowProblem, nbaSpreadLadder, nflBoardRows, nflHotPlays, nflMarketMaps, type NflMarketMap, type Normalized } from '../data/normalize'
 import { evaluate, preGates, type GateContext, type TradeDecision, type VenueState } from '../rules/gates'
-import type { Position } from '../rules/stance'
-import { isOpen, ledger, type Ticket } from '../store/ledger'
+import { kalshiTwin, type Position } from '../rules/stance'
+import { heldContract, isOpen, ledger, type Ticket } from '../store/ledger'
 import { missed } from '../store/missed'
 import { keepSample } from '../store/samples'
 import { PlayTrail } from './trail'
 import { settingsStore } from '../store/settings'
 import { terms } from '../store/terms'
 import { KalshiVenue } from '../venues/kalshi'
+import { NovigClient, novigEnvironment, novigProblem, type NovigEnvironment } from '../venues/novig'
+import { NovigVenue } from '../venues/novigVenue'
+import { attachNovigQuotes } from '../data/nbanovig'
+import { attachNovigGameQuotes } from '../data/novigLines'
+import { gameCodesFrom, scanArbs } from '../data/arbScan'
+import { logArbScan } from '../store/arbLog'
+import { openTrades, type OpenTrade, type VenuePosition } from '@shared/opentrades'
 import { fillNflMoneylines, mapNflHotLines, mapNflHotProps, nflLadderEvents, nflPropEvents } from '../data/nflkalshi'
 import { mapNbaProps, nbaGameCodes, nbaPropEvents } from '../data/nbakalshi'
 import { PaperVenue } from '../venues/paper'
@@ -43,6 +51,7 @@ const BOARD_EVERY_MS = 5 * 60_000 // pregame boards move slowly; live plays are 
 // One spread ladder call per live NBA game; every 30s keeps a full slate well
 // inside the basic tier's 60 requests a minute.
 const NBA_LADDER_EVERY_MS = 30_000
+const ARB_SCAN_EVERY_MS = 60_000
 const NBA_PROPS_EVERY_MS = 30_000
 // NFL slips priced each pass, the likeliest first (2026-11-21).
 const NFL_SLIPS_PRICED = 20
@@ -59,7 +68,7 @@ const LIVE_RFQ_PER_HOUR = 20
 // live combos were switched off by a fill that did not match.
 interface ComboPricing { confirmed: QuoteReading | null; disabled: string | null }
 const comboFile = (): string => join(app.getPath('userData'), 'combo-pricing.json')
-function readComboPricing(): ComboPricing {
+export function readComboPricing(): ComboPricing {
   try { return existsSync(comboFile()) ? { confirmed: null, disabled: null, ...JSON.parse(readFileSync(comboFile(), 'utf8')) } : { confirmed: null, disabled: null } } catch { return { confirmed: null, disabled: 'the combo pricing file could not be read' } }
 }
 function writeComboPricing(p: ComboPricing): void {
@@ -163,6 +172,13 @@ export class Supervisor extends EventEmitter {
   // Bot id (":preview" for a bot that is off) -> when its gates last ran.
   private lastRun = new Map<string, number>()
   readonly venues: Record<VenueId, Venue>
+  // Novig is read for Home only until it becomes a venue bots trade on.
+  readonly novig = new NovigClient()
+  private novigRead: Omit<NovigReading, 'configured' | 'environment'> & { env: NovigEnvironment | null } = { kind: null, balanceUsd: null, subaccounts: 0, error: null, at: null, env: null }
+  private novigReading: Promise<void> | null = null
+  private openCache: { at: number; trades: OpenTrade[] } | null = null
+  private novigPropsCache: { at: number; rows: unknown } | null = null
+  private novigGamesCache: Partial<Record<'NBA' | 'NFL', { at: number; rows: unknown }>> = {}
   state: SupervisorState = { running: false, lastCycleAt: null, lastError: null, signals: 0, refused: [], venues: {}, recent: [], board: [], verdicts: {} }
 
   constructor() {
@@ -174,13 +190,14 @@ export class Supervisor extends EventEmitter {
         return this.venues[venue].quote(contract, side)
       }),
       kalshi: new KalshiVenue(() => settingsStore.account().venues.kalshi.environment),
-      polymarket: new PolymarketVenue(() => settingsStore.account().venues.polymarket.accountType)
+      polymarket: new PolymarketVenue(() => settingsStore.account().venues.polymarket.accountType),
+      novig: new NovigVenue(this.novig)
     }
   }
 
   // Everything but the board, which is large and only the Board screen needs.
   // The limits are worked out fresh, so a cap saved on Account shows at once.
-  publicState(): Omit<SupervisorState, 'board' | 'verdicts'> & { limits: LimitsState; profitLock: LockState } {
+  publicState(): Omit<SupervisorState, 'board' | 'verdicts'> & { novig: NovigReading; limits: LimitsState; profitLock: LockState } {
     const { board: _b, verdicts: _v, ...rest } = this.state
     // Which venues have a key is known before the first cycle, so the Bots
     // screen can grey out a venue with no key while the engine is stopped.
@@ -189,7 +206,55 @@ export class Supervisor extends EventEmitter {
       equityUsd: this.state.venues[id]?.equityUsd ?? null,
       configured: this.venues[id].configured()
     }]))
-    return { ...rest, venues, limits: this.limits(), profitLock: this.lockState() }
+    return { ...rest, venues, novig: this.novigState(), limits: this.limits(), profitLock: this.lockState() }
+  }
+
+  // The last Novig reading, dropped when the key or environment changed since.
+  private novigState(): NovigReading {
+    const env = novigEnvironment()
+    const configured = this.novig.configured()
+    const r = configured && this.novigRead.env === env ? this.novigRead : { kind: null, balanceUsd: null, subaccounts: 0, error: null, at: null }
+    return { configured, environment: env, kind: r.kind, balanceUsd: r.balanceUsd, subaccounts: r.subaccounts, error: r.error, at: r.at }
+  }
+
+  // Reads Novig at most once a minute, or at once when asked (a key saved).
+  // Never throws: a failure is kept, in plain words, for the card.
+  async readNovig(force = false): Promise<void> {
+    if (!this.novig.configured()) { this.novigRead = { kind: null, balanceUsd: null, subaccounts: 0, error: null, at: null, env: null }; return }
+    if (!force && this.novigRead.at && Date.now() - this.novigRead.at < 60_000 && this.novigRead.env === novigEnvironment()) return
+    if (this.novigReading) return this.novigReading
+    const env = novigEnvironment()
+    this.novigReading = (async () => {
+      try {
+        const a = await this.novig.account()
+        this.novigRead = { kind: a.kind, balanceUsd: a.balanceUsd, subaccounts: a.subaccounts.length, error: null, at: Date.now(), env }
+      } catch (err) {
+        this.novigRead = { ...this.novigRead, error: novigProblem(err, env), at: Date.now(), env }
+      } finally {
+        this.novigReading = null
+      }
+    })()
+    return this.novigReading
+  }
+
+  // Every open trade with money in it: Kalshi's own positions, named from the
+  // ledger where a bot of ours made them, then open paper trades. Kept 15
+  // seconds so Home can ask after every cycle without loading Kalshi.
+  async openTrades(): Promise<{ trades: OpenTrade[]; error: string | null }> {
+    if (this.openCache && Date.now() - this.openCache.at < 15_000) return { trades: this.openCache.trades, error: null }
+    const tickets = ledger.active(60)
+    let error: string | null = null
+    const positions: VenuePosition[] = await (this.venues.kalshi as KalshiVenue).positions().catch((err): VenuePosition[] => {
+      error = `Kalshi's positions could not be read: ${(err as Error).message.slice(0, 160)}`
+      return []
+    })
+    positions.push(...await (this.venues.novig as NovigVenue).positions().catch((err) => {
+      error = [error, `Novig's positions could not be read: ${(err as Error).message.slice(0, 160)}`].filter(Boolean).join(' ')
+      return []
+    }))
+    const trades = openTrades(positions, tickets)
+    if (!error) this.openCache = { at: Date.now(), trades }
+    return { trades, error }
   }
 
   private limits(): LimitsState {
@@ -313,6 +378,8 @@ export class Supervisor extends EventEmitter {
       const feed = { ...fed, signals: fed.signals.map((s) => withHonest(this.withStart(s), calib)) }
       this.state.signals = feed.signals.length
       this.state.refused = tally(feed.refused)
+      // Read only, off to the side: never holds up a bot or an exit.
+      this.maybeScanArbs(fed.signals)
 
       this.requoting.clear()
       this.requoted.clear()
@@ -369,6 +436,32 @@ export class Supervisor extends EventEmitter {
       this.busy = false
       this.emitState()
     }
+  }
+
+  // ── Arbitrage scan (read only) ───────────────────────────────────────
+  // Once a minute, while a Novig key is saved, every NBA and NFL game the feed
+  // carried is priced on both venues and any pair that pays $1 for less than
+  // $1 after both fees is written to arbs/<day>.jsonl (data/arbScan.ts). It
+  // places nothing and never waits in the cycle.
+  private arbScanAt = 0
+  private arbScanning = false
+  private maybeScanArbs(signals: Signal[]): void {
+    if (this.arbScanning || Date.now() - this.arbScanAt < ARB_SCAN_EVERY_MS || !this.venues.novig.configured()) return
+    const games = gameCodesFrom(signals)
+    if (!games.length) return
+    this.arbScanning = true
+    this.arbScanAt = Date.now()
+    const kalshi = this.venues.kalshi as KalshiVenue
+    void scanArbs(games, {
+      novigGames: (sport) => (sport === 'NBA' ? lazyedge.nbaNovig() : lazyedge.nflNovig()),
+      novigProps: () => lazyedge.nbaNovigProps(),
+      eventMarkets: (event) => kalshi.eventMarkets(event, ARB_SCAN_EVERY_MS / 2),
+      kalshiBook: (ticker, side) => kalshi.quote(ticker, side),
+      novigBook: (outcomeId) => this.venues.novig.quote(outcomeId, 'yes')
+    }).then((scan) => {
+      logArbScan(scan)
+      keepSample('arb-scan', { games: scan.games, compared: scan.compared, candidates: scan.candidates.length, confirmed: scan.candidates.filter((c) => c.confirmed).length, closest: scan.closest, errors: scan.errors })
+    }).catch(() => undefined).finally(() => { this.arbScanning = false })
   }
 
   // ── Data ─────────────────────────────────────────────────────────────
@@ -529,6 +622,17 @@ export class Supervisor extends EventEmitter {
           if (markets) rungs.set(event, kalshiRungs(event, open))
         }
         const matched = mapNbaProps(n, codes, rungs)
+        // Novig's price for the same prop, beside Kalshi's, once the bots have
+        // a Novig trading key: the route buys wherever it is cheaper after fees.
+        if (this.venues.novig.configured()) {
+          try {
+            if (!this.novigPropsCache || now - this.novigPropsCache.at > 15_000) this.novigPropsCache = { at: now, rows: await lazyedge.nbaNovigProps() }
+            const added = attachNovigQuotes(n.signals, this.novigPropsCache.rows)
+            keepSample('nba-novig-read', { rows: Array.isArray(this.novigPropsCache.rows) ? this.novigPropsCache.rows.length : 0, attached: added }, now)
+          } catch (err) {
+            out.refused.push({ source: 'nba.novig', reason: (err as Error).message.slice(0, 80) })
+          }
+        }
         // What the reader made of the reply, beside the reply itself
         // (2026-11-27: a night of NBA games with no prop reaching any bot).
         const why: Record<string, number> = {}
@@ -541,6 +645,25 @@ export class Supervisor extends EventEmitter {
       // Not wired yet: shown as refused so the gap is visible rather than
       // silently trading nothing.
       out.refused.push({ source: 'wc', reason: 'normaliser pending' })
+    }
+    // Novig's price on the same game lines, beside Kalshi's, read only for a
+    // live bot that ticks Novig and trades that sport's game lines: a paper
+    // bot prices off Kalshi alone (rules/gates.ts route).
+    if (this.venues.novig.configured()) {
+      for (const sport of ['NBA', 'NFL'] as const) {
+        const wanted = bots.some((b) => b.enabled && b.mode === 'live' && b.market.venues.includes('novig') && b.market.sports.includes(sport) && b.market.lanes.some((l) => l === 'MONEYLINE' || l === 'SPREAD' || l === 'TOTAL'))
+        if (!wanted || !out.signals.some((s) => s.sport === sport && (s.lane === 'MONEYLINE' || s.lane === 'SPREAD' || s.lane === 'TOTAL'))) continue
+        try {
+          const kept = this.novigGamesCache[sport]
+          const rows = kept && now - kept.at <= 15_000 ? kept.rows : await (sport === 'NBA' ? lazyedge.nbaNovig() : lazyedge.nflNovig())
+          if (!kept || now - kept.at > 15_000) this.novigGamesCache[sport] = { at: now, rows }
+          const added = attachNovigGameQuotes(out.signals, rows, sport)
+          keepSample(`${sport.toLowerCase()}-novig-games-read`, { games: Array.isArray(rows) ? rows.length : 0, attached: added }, now)
+        } catch (err) {
+          if (err instanceof NotSignedInError || err instanceof PlanInactiveError) throw err
+          out.refused.push({ source: `${sport.toLowerCase()}.novig`, reason: (err as Error).message.slice(0, 80) })
+        }
+      }
     }
     return out
   }
@@ -555,7 +678,7 @@ export class Supervisor extends EventEmitter {
         const venue = this.venues[q.venue]
         await this.bookSlot()
         const fresh = await venue.quote(q.contract, q.side)
-        const feeRate = q.venue === 'polymarket' ? await (venue as PolymarketVenue).feeRate(q.contract) : null
+        const feeRate = q.venue === 'polymarket' ? await (venue as PolymarketVenue).feeRate(q.contract) : fresh?.feeRate ?? null
         quotes.push(fresh ? { ...q, ask: fresh.ask, askSize: fresh.askSize, bid: fresh.bid ?? null, priceAgeS: fresh.priceAgeS, feeRate } : { ...q, priceAgeS: null })
       } catch {
         quotes.push({ ...q, priceAgeS: null }) // unreadable book is stale, never trusted
@@ -573,6 +696,8 @@ export class Supervisor extends EventEmitter {
       out[id] = await v.state()
       this.state.venues[id] = { ...out[id]!, configured: v.configured() }
     }
+    // In the background: a slow Novig never holds up a cycle.
+    void this.readNovig()
     return out
   }
 
@@ -604,7 +729,7 @@ export class Supervisor extends EventEmitter {
     // bought again, and missing from the exposure caps.
     const tickets = ledger.active(2)
     const mine = tickets.filter((t) => t.botId === bot.id)
-    const openKeys = new Set(mine.filter(isOpen).flatMap((t) => [t.signalKey, t.contract]))
+    const openKeys = new Set(mine.filter(isOpen).flatMap((t) => [t.signalKey, t.contract, heldContract(t)]))
     // Real money picks other bots hold, read fresh for each bot: bots run one
     // after another, so a pick bought earlier in this cycle is already here.
     const othersHoldLive = new Map(tickets.filter((t) => t.botId !== bot.id && t.venue !== 'paper' && t.status !== 'dry_run' && isOpen(t)).map((t) => [t.signalKey, t.botName] as const))
@@ -671,7 +796,9 @@ export class Supervisor extends EventEmitter {
       // One per market, and no bet against it, even within a cycle.
       openKeys.add(signal.key)
       openKeys.add(decision.contract)
-      pendingPositions.push({ contract: decision.contract, side: decision.side, gameId: signal.gameId })
+      const twin = kalshiTwin(signal, decision)
+      if (twin) openKeys.add(twin)
+      pendingPositions.push({ contract: twin ?? decision.contract, side: decision.side, gameId: signal.gameId })
       // A rules bot places the moment a play passes, while the price is fresh.
       if (bot.decider.kind === 'rules') await this.place(bot, signal, decision, null)
       else candidates.push({ id: signal.key, signal, decision })
@@ -770,9 +897,10 @@ export class Supervisor extends EventEmitter {
       // positions a single may not bet against.
       gamePositions: mine.filter((t) => isOpen(t)).flatMap((t) => t.legs
         ? t.legs.filter((l) => l.gameId === signal.gameId).map((l) => ({ contract: l.contract, side: l.side }))
-        : t.gameId === signal.gameId ? [{ contract: t.contract, side: t.side }] : []),
+        : t.gameId === signal.gameId ? [{ contract: heldContract(t), side: t.side }] : []),
       gameExposureUsd: openCost(mine.filter((t) => t.gameId === signal.gameId || t.legs?.some((l) => l.gameId === signal.gameId))),
       accountOpenExposureUsd: openCost(all.filter((t) => t.venue !== 'paper')),
+      novigOpenUsd: openCost(all.filter((t) => t.venue === 'novig')),
       botDailyPnlUsd: realised(todays(mine)),
       accountDailyPnlUsd: realised(todays(all.filter((t) => t.venue !== 'paper'))),
       // A paper order the book could not fill was never a trade.
@@ -804,6 +932,7 @@ export class Supervisor extends EventEmitter {
       id: `${d.idempotencyKey}-${now.toString(36)}`,
       botId: bot.id, botName: bot.name, signalKey: signal.key, gameId: signal.gameId, title: signal.title,
       venue: d.venue, priceSource: d.priceSource, contract: d.contract, side: d.side,
+      ...(kalshiTwin(signal, d) ? { market: kalshiTwin(signal, d)! } : {}),
       // Paper fills only what the book offered, so its cost is what filled. A
       // live order that filled outright costs what it filled at.
       contracts: d.contracts, limitPriceC: d.limitPriceC, evCents: d.evCents,
@@ -870,7 +999,7 @@ export class Supervisor extends EventEmitter {
         }
         if (t.filledContracts > 0 && t.avgFillC !== null) {
           const source = this.venues[t.venue === 'paper' ? t.priceSource : t.venue]
-          const result = source.settlement ? await source.settlement(t.contract) : null
+          const result = source.settlement ? await source.settlement(t.contract, t.side) : null
           if (result) {
             let ex = t.exit ?? null
             if (ex && t.venue !== 'paper' && (ex.pending || (ex.status === 'resting' && ex.orderId))) {
@@ -940,13 +1069,13 @@ export class Supervisor extends EventEmitter {
   // One combo a cycle at most, from the plays this bot approved this cycle,
   // one leg per game. The quote is read by shared/combos.ts and refused when it
   // does not add up. Paper and dry run ask makers for a real quote and never
-  // accept it (2026-11-16), so they are capped per hour, only asked for
+  // accept it (the owner, 2026-11-16), so they are capped per hour, only asked for
   // a combo the bot would really take, and withdrawn the moment it is read.
   // A live combo accepts the quote, reads its fill from Kalshi and checks the
   // price against the reading: a match confirms the reading, a mismatch
   // switches live combos off until the user looks at it. Until the reading is
   // confirmed, a live combo is one contract.
-  // The API's own NBA tickets (2026-11-21: "just want the combos the
+  // The API's own NBA tickets (the owner, 2026-11-21: "just want the combos the
   // system has"): each night's tickets, our highest win chances built into
   // two, three and four legs, bought as Kalshi combos once they lock, 20
   // minutes before the night's first tip. Only money settings apply: the
@@ -983,74 +1112,32 @@ export class Supervisor extends EventEmitter {
         return
       }
     }
-    const kalshi = this.venues.kalshi as KalshiVenue
     const now = Date.now()
-    const slips = nflSlips(this.nflSlipsCache.body)
-    const gameCode = (gameId: string): string | null => {
-      const m = this.nflMaps[gameId]
-      if (!m) return null
-      const kick = m.kickoff ? Date.parse(m.kickoff) : NaN
-      if (!Number.isFinite(kick) || kick <= now || ['IN_PROGRESS', 'HALFTIME', 'FINAL'].some((s) => String(m.status ?? '').toUpperCase().includes(s))) return null
-      return kalshiGameCode(m.kalshi_moneyline_home ?? m.kalshi_moneyline_away)
-    }
-    // Read every event the slips need, once.
-    const rungs = new Map<string, KalshiRung[]>()
-    for (const s of slips) for (const l of s.legs) {
-      const code = gameCode(l.gameId)
-      const series = NFL_PROP_SERIES[l.stat]
-      if (!code || !series) continue
-      const event = `${series}-${code}`
-      if (rungs.has(event)) continue
-      const markets = await kalshi.eventMarkets(event)
-      if (markets) rungs.set(event, kalshiRungs(event, markets))
-    }
-    const ranked: Ranked[] = []
-    let unmapped = 0
+    // Our rules (the owner, 2026-12-03: the bot and the combo picker on the same
+    // rules): combos/slips.ts maps each slip, reads each leg's ask, cuts each
+    // leg's chance as shared/parlays.ts ruleChance does, and has the API price
+    // the slip again on those chances. The bot then buys at a quote under that
+    // chance, as before, and never at the API's raw chance.
+    const calib = this.calibration()
+    const { total, ruled, skipped } = await ruledSlips({
+      body: this.nflSlipsCache.body, gameCode: (id) => this.nflGameCode(id, now), kalshi: this.venues.kalshi as KalshiVenue,
+      record: (side, rawP) => recordShift(calib, 'PROP', side, rawP), sizes: bot.combo.apiLegs as number[], limit: NFL_SLIPS_PRICED,
+      bookSlot: () => this.bookSlot()
+    })
+    const ranked: Ranked[] = ruled.map((r) => ({ slip: { ...r.slip, chance: r.chance }, legs: r.legs, legsPriceC: r.legsPriceC, edgePp: r.edgePp }))
+    const unmapped = skipped.length
     const reasons = new Map<string, number>()
-    const mapped: { s: (typeof slips)[number]; legs: MappedLeg[] }[] = []
-    for (const s of slips) {
-      if (!(bot.combo.apiLegs as number[]).includes(s.legs.length)) continue
-      const legs: MappedLeg[] = []
-      let why = ''
-      for (const l of s.legs) {
-        const m = mapLeg(l, gameCode(l.gameId), (e) => rungs.get(e))
-        if (!m.leg) { why = `${l.player} ${l.side.toLowerCase()} ${l.line} ${l.stat}: ${m.why}`; break }
-        legs.push(m.leg)
-      }
-      if (!why && new Set(legs.map((l) => l.gameId + l.contract)).size !== legs.length) why = 'two legs on the same Kalshi market'
-      if (why) {
-        unmapped++
-        reasons.set(why.split(': ').pop()!.replace(/ for .*| within .*/, ''), (reasons.get(why.split(': ').pop()!.replace(/ for .*| within .*/, '')) ?? 0) + 1)
-        missed.combo(bot.id, s.key, { legs: s.legs.map((l) => ({ contract: '', side: l.side, title: `${l.player} ${l.side.toLowerCase()} ${l.line} ${l.stat}`, ourP: l.pSide })), chance: s.chance }, 'unmapped', why)
-        continue
-      }
-      mapped.push({ s, legs })
+    for (const k of skipped) {
+      const r = k.outcome === 'unmapped' ? k.why.split(': ').pop()!.replace(/ for .*| within .*/, '') : k.outcome === 'no_price' ? 'no live price on a leg' : k.outcome === 'rules' ? 'a leg past our rules' : 'not priced on our chances'
+      reasons.set(r, (reasons.get(r) ?? 0) + 1)
+      const legs = k.legs ?? k.slip.legs.map((l) => ({ contract: '', side: l.side, title: `${l.player} ${l.side.toLowerCase()} ${l.line} ${l.stat}`, ourP: l.pSide }))
+      missed.combo(bot.id, k.slip.key, { legs, chance: k.slip.chance }, k.outcome, k.why)
     }
-    // Live prices for the likeliest slips only, so a week of pairs does not
-    // become hundreds of book reads a cycle.
-    for (const { s, legs } of mapped.sort((a, b) => b.s.chance - a.s.chance).slice(0, NFL_SLIPS_PRICED)) {
-      // Each leg's live ask on the side it buys.
-      let priced = true
-      for (const l of legs) {
-        await this.bookSlot()
-        const q = await kalshi.quote(l.contract, l.side).catch(() => null)
-        if (!q || q.ask === null) { priced = false; break }
-        l.askC = Math.round(q.ask * 100)
-        l.edgePp = (l.ourP - q.ask) * 100
-      }
-      if (!priced) {
-        unmapped++
-        reasons.set('no live price on a leg', (reasons.get('no live price on a leg') ?? 0) + 1)
-        missed.combo(bot.id, s.key, { legs, chance: s.chance }, 'no_price', 'a leg has no live ask on Kalshi')
-        continue
-      }
-      const legsPriceC = Math.round(legs.reduce((p, l) => p * (l.askC / 100), 1) * 10000) / 100
-      ranked.push({ slip: s, legs, legsPriceC, edgePp: s.chance * 100 - legsPriceC })
-    }
+    const slips = { length: total }
     // One combo a day per player, counting combos already bought today.
     const day = today()
     const usedPlayers = new Set<string>()
-    const byTicker = new Map([...rungs.values()].flat().map((r) => [r.ticker, nameKey(r.player)]))
+    const byTicker = new Map([...ruled, ...skipped].flatMap((r) => (r.legs ?? []).map((l, i) => [l.contract, nameKey(r.slip.legs[i]?.player ?? '')] as const)))
     for (const t of ledger.active(2)) {
       if (t.botId !== bot.id || !t.legs || today(t.createdAt) !== day || !(t.filledContracts > 0)) continue
       for (const l of t.legs) { const p = byTicker.get(l.contract); if (p) usedPlayers.add(p) }
@@ -1066,6 +1153,10 @@ export class Supervisor extends EventEmitter {
   }
   private lastUnmappedLog: number | null = null
 
+  private nflGameCode(gameId: string, now = Date.now()): string | null {
+    return nflGameCodeFrom(this.nflMaps, gameId, now)
+  }
+
   private async tryCombo(bot: BotSettings, account: AccountSettings, legs: ComboLeg[], signals: Map<string, Signal>, given?: ComboPick): Promise<void> {
     const kalshi = this.venues.kalshi as KalshiVenue
     const day = today()
@@ -1079,6 +1170,9 @@ export class Supervisor extends EventEmitter {
     const minEdge = given ? 0 : bot.entry.minEdgePp
     const key = `combo:${pick.legs.map((l) => `${l.contract}:${l.side}`).sort().join('+')}`
     if (mine.some((t) => t.signalKey === key && (isOpen(t) || today(t.createdAt) === day))) return
+    // One position per combo across the app: a combo the combo picker or
+    // another bot holds, or is waiting to fill, is not bought again.
+    if (all.some((t) => t.signalKey === key && t.botId !== bot.id && isOpen(t) && (t.filledContracts > 0 || t.status === 'resting'))) return
     // The same combo is asked about again no sooner than 15 minutes later.
     if (Date.now() - (this.comboTried.get(key) ?? 0) < 15 * 60_000) return
     const titles = pick.legs.map((l) => l.title).join(' + ')
@@ -1218,7 +1312,9 @@ export class Supervisor extends EventEmitter {
   // A live combo's fills, from Kalshi's own record: each side that filled is
   // its own ticket at its own price, so the ledger always holds what Kalshi
   // holds. The fill then confirms how quotes read, or switches live combos off.
-  private recordComboFills(base: Ticket, rows: Awaited<ReturnType<KalshiVenue['fillsSince']>>): void {
+  // Public for the combo picker (combos/picker.ts), whose live buys are
+  // recorded and checked exactly as a bot's are.
+  recordComboFills(base: Ticket, rows: Awaited<ReturnType<KalshiVenue['fillsSince']>>): void {
     const acc = base.comboAccept!
     const priceC = acc.expectedC
     const contracts = base.contracts
@@ -1578,7 +1674,7 @@ export class Supervisor extends EventEmitter {
     this.log(bot.id, bot.name, s.title, `skip:${gate}`, detail)
   }
 
-  private log(botId: string, botName: string, title: string, outcome: string, detail: string): void {
+  log(botId: string, botName: string, title: string, outcome: string, detail: string): void {
     this.state.recent.unshift({ at: Date.now(), botId, botName, title, outcome, detail })
     this.state.recent.length = Math.min(this.state.recent.length, 300)
   }

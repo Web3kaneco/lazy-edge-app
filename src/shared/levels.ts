@@ -1,4 +1,4 @@
-// How careful to be with a change the AI proposes (2026-11-20). Every
+// How careful to be with a change the AI proposes (the owner, 2026-11-20). Every
 // change is shown before it is made; what changes is how many clicks it takes:
 //
 //   1. a paper bot, any change: review the table and save.

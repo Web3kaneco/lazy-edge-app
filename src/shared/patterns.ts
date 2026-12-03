@@ -1,4 +1,4 @@
-// Patterns in the user's own graded record (2026-11-21: "patterns on
+// Patterns in the user's own graded record (the owner, 2026-11-21: "patterns on
 // losses also; losses tell more than wins; if it was a 2nd quarter instead of
 // a 4th with the same settings, that is what I want the AI to do").
 //

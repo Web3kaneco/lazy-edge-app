@@ -3,7 +3,7 @@
 // a prop the line, what the player had and the side. The ledger keeps one
 // line per skip without the play, and none at all for a skip that only
 // restates a bot's settings (those were 96% of it). Without the play nobody
-// can tell what a gate or a setting costs or saves (2026-11-23: "need
+// can tell what a gate or a setting costs or saves (the owner, 2026-11-23: "need
 // to see if we are skipping things"), so each skip is written here, beside
 // the ledger, to be graded against how the game ended.
 //

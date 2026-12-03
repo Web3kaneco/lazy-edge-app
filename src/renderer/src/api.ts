@@ -13,6 +13,9 @@ import type { AccountSettings, BotSettings, ProviderId } from '@shared/schema'
 import type { BotVerdict, PlayTags, Signal } from '@shared/signal'
 import type { Change } from '@shared/share'
 import type { Pattern } from '@shared/patterns'
+import type { OpenTrade } from '@shared/opentrades'
+import type { Parlay, ParlaySport, PickBuyResult, PickerBoard, PickPriceResult } from '@shared/parlays'
+import type { NovigReading } from '@shared/venues'
 import type { TrialView } from '@shared/trials'
 
 // A starter bot's update: new starter settings waiting for a live bot's
@@ -35,6 +38,7 @@ export interface EngineState {
   signals: number
   refused: { source: string; reason: string; count: number }[]
   venues: Record<string, { balanceUsd: number | null; equityUsd: number | null; configured: boolean }>
+  novig: NovigReading
   recent: { at: number; botId: string; botName: string; title: string; outcome: string; detail: string }[]
   limits: { openLiveUsd: number; capUsd: number; liveBots: number; held: HeldBack[] }
   profitLock: LockState
@@ -72,6 +76,11 @@ export const api = {
   setKey: (name: string, value: string) => c('keys:set', name, value),
   removeKey: (name: string) => c('keys:remove', name),
   test: (target: string) => c<{ ok: boolean; detail: string }>('keys:test', target),
+  // Makes a Novig key pair here; only the public half comes back.
+  novigNewKey: () => c<{ publicKeyPem: string; algorithm: string }>('novig:newKey'),
+  // Opens the bots' Novig subaccount; the app asks to confirm first.
+  novigMakeTradingKey: () => c<{ keyId: string; balanceUsd: number | null }>('novig:makeTradingKey'),
+  novigTransfer: (amountUsd: number, direction: 'fund' | 'defund') => c<{ status: string; detail: string }>('novig:transfer', amountUsd, direction),
   models: (p: ProviderId) => c<string[]>('ai:models', p),
   aiConfigured: () => c<Record<ProviderId, boolean>>('ai:configured'),
   account: () => c<AccountSettings>('settings:account'),
@@ -90,6 +99,12 @@ export const api = {
   // With a bot, the AI edits that bot; without one it drafts a new bot.
   draft: (sentence: string, provider: ProviderId, bot?: BotSettings) => c<StrategyResult>('bots:draft', sentence, provider, bot),
   tickets: (days = 7) => c<Ticket[]>('ledger:tickets', days),
+  openTrades: () => c<{ trades: OpenTrade[]; error: string | null }>('trades:open'),
+  comboBoard: (sport: ParlaySport, force = false) => c<PickerBoard>('combos:board', sport, force),
+  comboAddLeg: (id: string) => c<Parlay | { error: string }>('combos:addLeg', id),
+  comboPrice: (id: string, budgetUsd: number) => c<PickPriceResult>('combos:price', id, budgetUsd),
+  comboRelease: (id: string) => c<void>('combos:release', id),
+  comboBuy: (ids: string[], budgetUsd: number) => c<PickBuyResult[]>('combos:buy', ids, budgetUsd),
   accuracy: () => c<AccuracyState>('accuracy:get'),
   runAccuracy: () => c<AccuracyState>('accuracy:run'),
   checkPlay: (id: string) => c<PlayReview>('play:check', id),

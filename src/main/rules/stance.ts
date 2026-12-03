@@ -38,6 +38,14 @@ export function opposes(a: Position, b: Position): boolean {
   return a.side !== b.side
 }
 
+// The Kalshi contract a Novig trade is the twin of: the signal's Kalshi quote
+// on the same side, which pays exactly when the Novig outcome does. Null for a
+// trade not on Novig, or a signal with no Kalshi quote on that side.
+export function kalshiTwin(signal: { quotes: readonly { venue: string; contract: string; side: ContractSide }[] }, d: { venue: string; priceSource: string; side: ContractSide }): string | null {
+  if (d.venue !== 'novig' && d.priceSource !== 'novig') return null
+  return signal.quotes.find((q) => q.venue === 'kalshi' && q.side === d.side)?.contract ?? null
+}
+
 // The held position this one would bet against, or null.
 export function opposedBy(p: Position, held: readonly Position[]): Position | null {
   return held.find((h) => opposes(p, h)) ?? null

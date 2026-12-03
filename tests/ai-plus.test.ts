@@ -97,7 +97,7 @@ describe('patterns in the record', () => {
     expect(findPatterns(record.slice(0, 5))).toEqual([])
   })
 
-  // 2026-11-21: the same bot, the same settings, the 2nd quarter
+  // The owner, 2026-11-21: the same bot, the same settings, the 2nd quarter
   // against the 4th. Made up: 24 games in Q2 that mostly won, 24 in Q4 at
   // the same chance that mostly lost.
   it('finds a losing spot inside one bot against the rest of its trades, with the fix', () => {

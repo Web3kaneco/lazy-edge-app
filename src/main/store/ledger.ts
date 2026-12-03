@@ -63,7 +63,16 @@ export interface Ticket {
   comboAccept?: { at: number; reading: 'yes_bid' | 'one_minus_no_bid'; expectedC: number }
   // A bid placed below the ask (2026-11-21): how long it may wait to fill.
   restS?: number
+  // A Novig ticket's Kalshi twin (2026-12-02): the Kalshi contract that pays
+  // exactly when this Novig outcome does, on the same side. The position
+  // guards (one per market, no opposing bets) read Kalshi tickers, so a Novig
+  // position counts as this one there. Missing on Kalshi and older tickets.
+  market?: string
 }
+
+// The contract a ticket holds, as the position guards read it: a Novig
+// ticket's Kalshi twin, otherwise the contract itself.
+export const heldContract = (t: Pick<Ticket, 'contract' | 'market'>): string => t.market ?? t.contract
 
 export type LedgerEvent =
   | { type: 'ticket'; ticket: Ticket }

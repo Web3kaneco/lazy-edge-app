@@ -103,7 +103,7 @@ export const STARTERS: Starter[] = [
     summary: "Props trending to hit: points, rebounds and assists in the third and fourth quarters only, for each game's ten leading players, when our chance the prop hits is 60% or more and the price is 3 to 15 points under that chance. Unders only at 5 to 7 points under, and no rebound unders. A flat $5 a trade, held to settlement.",
     // Likely props are priced high, so the band reaches up to 92c and the edge
     // bar sits lower than a moneyline's. In game only at 60%: the plan is
-    // props on pace to hit, priced right (2026-11-20). On 2026-11-20 a
+    // props on pace to hit, priced right (the owner, 2026-11-20). On 2026-11-20 a
     // copy with pregame and Q1 on spent 39 of its 40 trades before the second
     // quarter. The rules the owner's own live copy has run since 24 November
     // (2026-11-26): Q3 and Q4 only, the top ten players, edge 3 to 15, unders
@@ -255,7 +255,7 @@ export const STARTERS: Starter[] = [
     key: 'nba-pick-pregame',
     name: 'NBA Pick Pregame',
     summary: "Every pregame pick: before the tip, one trade on each NBA game on the team our number has winning, whatever the chance or the price, a flat $5 held to settlement. Nothing else to set. A pick priced near 90c risks almost the whole $5 to win a little; the Board's risk line shows it.",
-    // 2026-11-21: "I just want a trade on every pregame pick the system
+    // The owner, 2026-11-21: "I just want a trade on every pregame pick the system
     // has." No minimum chance, no gap, the whole price range, one per game.
     build: make('nba-pick-pregame', 'NBA Pick Pregame', (b) => {
       b.market.sports = ['NBA']
@@ -328,7 +328,7 @@ export const STARTERS: Starter[] = [
 
 export const starterOf = (id: string): Starter | undefined => STARTERS.find((s) => `starter-${s.key}` === id)
 
-// Starter updates (2026-11-20): when a version ships better starter
+// Starter updates (the owner, 2026-11-20): when a version ships better starter
 // settings, a user's copy takes them, keeping only who owns it and whether it
 // runs: its name, on or off, and paper or live.
 // Paper in the venues means nothing since 0.9.2 (shared/venues.ts), so a copy
@@ -338,7 +338,7 @@ const strategyOf = (b: BotSettings): Omit<BotSettings, 'id' | 'name' | 'enabled'
   return { ...rest, market: { ...rest.market, venues: rest.market.venues.filter((v) => v !== 'paper') } }
 }
 
-// Exactly what each starter changed, by version (2026-11-21: an update
+// Exactly what each starter changed, by version (the owner, 2026-11-21: an update
 // offered to undo his own settings because it compared his bot with the whole
 // starter). An update offers only the settings listed for the version the
 // user's copy has not yet seen; everything else the user set stays as it is.

@@ -145,7 +145,7 @@ export interface PlayTags {
   teamWinP?: number | null
   // From 0.9.2, on our pick in play: whether it changed from the pregame call.
   pickChanged?: boolean | null
-  // From 0.9.2, where the play was (2026-11-21: "where was the play,
+  // From 0.9.2, where the play was (the owner, 2026-11-21: "where was the play,
   // can the AI know that"): game seconds left when bought, the market's price
   // on the side bought, and for a prop its line, the player's total so far,
   // over or under, and his team's score.

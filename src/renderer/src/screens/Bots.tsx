@@ -221,7 +221,7 @@ export function Bots({ advancedOpen = false }: { advancedOpen?: boolean }) {
                 ? 'No Kalshi or Polymarket key is saved. Paper still prices off the public books; add a key on the Keys screen to trade live.'
                 : keyed.length === 1
                   ? `${VENUE_NAMES[keyed[0]!]} is the only venue with a key, so every price and order uses it.`
-                  : 'Best price after fees wins among the venues ticked. Tick none to use both.'}>
+                  : 'Best price after fees wins among the venues ticked. Novig is used only when ticked, and only for NBA props, held to settlement; ticking Novig alone still buys on Kalshi when Novig has no market at that line.'}>
                 <Chips<RealVenue>
                   options={REAL_VENUES}
                   names={(v) => VENUE_NAMES[v]}
@@ -721,7 +721,7 @@ function ChangeTable({ changes, before = 'Measured default', after = 'This bot' 
   )
 }
 
-// Type what you want and the AI sets the bot (2026-11-20). It edits the
+// Type what you want and the AI sets the bot (the owner, 2026-11-20). It edits the
 // bot that is open, keeps its money settings and whether it runs, and shows
 // every change before anything is saved.
 function AskAi({ bot, onSaved }: { bot: BotSettings; onSaved: (id: string, msg: string) => Promise<void> }) {
@@ -741,7 +741,7 @@ function AskAi({ bot, onSaved }: { bot: BotSettings; onSaved: (id: string, msg: 
     try { setWhy(await api.aiWhy(bot.id)) } catch (e) { setErr((e as Error).message) } finally { setWhyBusy(false) }
   }
 
-  // A question is not a settings change (2026-11-21: "it should hit
+  // A question is not a settings change (the owner, 2026-11-21: "it should hit
   // the API and get that data"). When the draft would change nothing, the same
   // words go to Ask Lazy Edge, which looks things up with its tools, and its
   // answer shows here in place of a refusal.

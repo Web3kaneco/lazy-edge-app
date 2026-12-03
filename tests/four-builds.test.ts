@@ -126,14 +126,14 @@ describe("the API's NBA tickets as combos", () => {
     expect(apiTicketPicks(broken, Date.UTC(2098, 0, 1))).toEqual([])
   })
 
-  it('skips a ticket with a player prop leg, and one with two picks on one game (2026-11-25)', () => {
-    // 24 November: BOS to win plus Jayson Tatum 6+ rebounds, one game, was bought as AAA over BBB twice.
+  it('skips a ticket with a player prop leg, and one with two picks on one game (2099-01-25)', () => {
+    // 24 November: BOS to win plus Jay Tamer 6+ rebounds, one game, was bought as AAA over BBB twice.
     const prop = { team: 'AAA', opp: 'BBB', our_prob: 0.797, price: 0.77, ticker: 'KXNBAREB-99JAN01AAABBB-AAAPONE0-6', tip }
     const withProp = { ...body, tickets: [{ label: 'our play', picks: [leg('AAA', 'BBB', 0.819, 0.79, 'AAABBB'), prop], p_all: 0.653, market_p_all: 0.6083 }] }
     expect(apiTicketPicks(withProp, Date.UTC(2098, 0, 1))).toEqual([])
     const sameGame = { ...body, tickets: [{ label: 'our play', picks: [leg('AAA', 'BBB', 0.8, 0.74, 'AAABBB'), { ...leg('BBB', 'AAA', 0.3, 0.27, 'AAABBB') }], p_all: 0.24, market_p_all: 0.2 }] }
     expect(apiTicketPicks(sameGame, Date.UTC(2098, 0, 1))).toEqual([])
-    expect(gameCodeOf('KXNBAREB-26NOV24BOSWAS-BOSJTATUM0-6')).toBe(gameCodeOf('KXNBAGAME-26NOV24BOSWAS-BOS'))
+    expect(gameCodeOf('KXNBAREB-99JAN24BOSWAS-BOSJTAMER0-6')).toBe(gameCodeOf('KXNBAGAME-99JAN24BOSWAS-BOS'))
   })
 
   it('the starter buys only the API tickets, a flat $5, three a night', () => {

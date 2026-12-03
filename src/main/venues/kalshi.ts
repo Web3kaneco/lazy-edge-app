@@ -14,6 +14,7 @@ import { HttpError, requestJson } from '../data/http'
 import type { TradeDecision, VenueState } from '../rules/gates'
 import { kalshiFee } from '../rules/fees'
 import { countFp } from '@shared/exits'
+import { kalshiPositions, type VenuePosition } from '@shared/opentrades'
 import { eventMarketList } from '../data/nflkalshi'
 import { vault } from '../store/vault'
 import { type OrderUpdate, type PlaceResult, type Quote, type SellOrder, type Venue } from './types'
@@ -334,7 +335,7 @@ export class KalshiVenue implements Venue {
     // is already in our side's terms (a NO bought at 79c ties up 79c). It was
     // once worked out as the complement for NO, so a 79c under moved only 21c
     // a contract to the shard and Kalshi refused it for balance while the
-    // cash sat on shard 0 (2026-11-21: "there was enough money in the 3rd").
+    // cash sat on shard 0 (the owner, 2026-11-21: "there was enough money in the 3rd").
     const tieC = order.limitPriceC
     const shardProblem = await this.ensureShardFunded(await this.shardOf(order.contract), order.contracts * tieC * 1.05)
     if (shardProblem) return reject(`shard_funding_failed: ${shardProblem}`)
@@ -397,9 +398,10 @@ export class KalshiVenue implements Venue {
   // mapping reads each game's prop ladders from here (2026-11-21). Null when
   // Kalshi has no such event.
   private eventCache = new Map<string, { at: number; markets: unknown[] | null }>()
-  async eventMarkets(eventTicker: string): Promise<unknown[] | null> {
+  // The arb scanner (data/arbScan.ts) asks for prices under a minute old.
+  async eventMarkets(eventTicker: string, maxAgeMs = 600_000): Promise<unknown[] | null> {
     const kept = this.eventCache.get(eventTicker)
-    if (kept && Date.now() - kept.at < 600_000) return kept.markets
+    if (kept && Date.now() - kept.at < maxAgeMs) return kept.markets
     let markets: unknown[] | null = null
     try {
       const res = await requestJson<{ markets?: unknown[]; event?: { markets?: unknown[] } }>(`${this.host}${PREFIX}/events/${encodeURIComponent(eventTicker)}?with_nested_markets=true`)
@@ -435,9 +437,9 @@ export class KalshiVenue implements Venue {
 
   // The open combo collection that holds every leg, with each leg's event as
   // Kalshi lists it. A leg's event is the longest front part of its ticker
-  // that a combo list names: KXNBAGAME-26NOV23MEMCHA-MEM is in
-  // KXNBAGAME-26NOV23MEMCHA, and a player prop such as
-  // KXNFLREC-26NOV23CINWAS-WASCOKONKWO85-5 is in KXNFLREC-26NOV23CINWAS, not in
+  // that a combo list names: KXNBAGAME-99JAN23MEMCHA-MEM is in
+  // KXNBAGAME-99JAN23MEMCHA, and a player prop such as
+  // KXNFLREC-99JAN23CINWAS-WASCOKONKWE85-5 is in KXNFLREC-99JAN23CINWAS, not in
   // a player event (2026-11-23: dropping only the last part sent every player
   // prop combo to an event that does not exist, so none could be priced).
   // A list that holds none is read once more before giving up, and the answer
@@ -556,6 +558,31 @@ export class KalshiVenue implements Venue {
       ? (await this.authed<{ fills?: Record<string, any>[] }>('GET', '/portfolio/fills', undefined, `?order_id=${encodeURIComponent(id)}&limit=200`)).fills ?? []
       : []
     return kalshiOrderUpdate(o, fills, order.side)
+  }
+
+  // Every open position on the account, across shards, as Kalshi records it,
+  // with the market's name and what the held side could be sold for now.
+  // Read only, for the open trades list on Home.
+  async positions(): Promise<VenuePosition[]> {
+    if (!this.configured()) return []
+    const rows: Record<string, unknown>[] = []
+    let cursor = ''
+    for (let page = 0; page < 5; page++) {
+      const res = await this.authed<{ market_positions?: Record<string, unknown>[]; cursor?: string }>('GET', '/portfolio/positions', undefined, `?count_filter=position&limit=200${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`)
+      rows.push(...(res.market_positions ?? []))
+      if (!res.cursor || !(res.market_positions ?? []).length) break
+      cursor = res.cursor
+    }
+    const out = kalshiPositions(rows)
+    await Promise.all(out.map(async (p) => {
+      const [market, book] = await Promise.all([
+        requestJson<{ market?: { title?: string } }>(`${this.host}${PREFIX}/markets/${encodeURIComponent(p.contract)}`).catch(() => null),
+        this.quote(p.contract, p.side).catch(() => null)
+      ])
+      p.title = market?.market?.title ?? null
+      p.valueUsd = book?.bid != null ? Math.round(book.bid * p.contracts * 100) / 100 : null
+    }))
+    return out
   }
 
   // An order id alone cannot name the shard; the market ticker with

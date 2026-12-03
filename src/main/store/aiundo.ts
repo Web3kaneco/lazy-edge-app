@@ -1,5 +1,5 @@
 // Every change the AI made to a bot, with the settings before it, so any one
-// can be put back (2026-11-20). The last 20 per bot are kept.
+// can be put back (the owner, 2026-11-20). The last 20 per bot are kept.
 import { app } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'

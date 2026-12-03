@@ -222,7 +222,7 @@ export const DIMENSIONS: { id: string; title: string; setting: string | null; of
   { id: 'favorite', title: 'Favorite or underdog', setting: 'Favorites only', of: (t) => { const p = tagsOf(t).teamWinP; return p === null || p === undefined ? null : p >= 0.5 ? 'Favorite' : 'Underdog' } },
   // From 0.9.2, our pick in play: did it change at the tip (API #981)?
   { id: 'pickChanged', title: 'Our pick at the tip', setting: null, of: (t) => { const c = tagsOf(t).pickChanged; return c === null || c === undefined ? null : c ? 'Changed at the tip' : 'Same as pregame' } },
-  // From 0.9.2, where the play was (2026-11-21).
+  // From 0.9.2, where the play was (the owner, 2026-11-21).
   { id: 'timeLeft', title: 'Time left in the game', setting: 'No entry in the final', of: (t) => timeLeftBucket(tagsOf(t).secondsLeft) },
   { id: 'chance', title: 'Our chance when bought', setting: 'Minimum chance to hit', of: (t) => { const b = chanceBand(tagsOf(t).ourP); return b ? `${b[0]} to ${b[1]}%` : null } },
   // The same chance band in one quarter against another: what a quarter's

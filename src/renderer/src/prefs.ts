@@ -1,4 +1,4 @@
-// How the app looks and opens, chosen by the user in Settings (
+// How the app looks and opens, chosen by the user in Settings (the owner,
 // 2026-11-21: a dark mode switch, and "settings for the users if they want to
 // change how things are configured"). Kept on this computer only: none of it
 // changes what a bot trades, so it never goes in the settings documents.

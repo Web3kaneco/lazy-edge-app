@@ -35,10 +35,12 @@ describe('paper fills against the live book', () => {
     expect(paperFill(order, { ask: null, askSize: null, priceAgeS: 0 }).filledContracts).toBe(0)
   })
 
-  it('charges the per order fee rounded up to the cent', () => {
-    // 0.07 * 10 * 0.46 * 0.54 = 0.17388, charged as 0.18
-    expect(paperFill(order, { ask: 0.46, askSize: 10, priceAgeS: 0 }).feeUsd).toBe(0.18)
+  it('charges the per order fee as Kalshi does, to the hundredth of a cent', () => {
+    // 0.07 * 10 * 0.46 * 0.54 = 0.17388; Kalshi charged a real 10 at 46c $0.1739.
+    expect(paperFill(order, { ask: 0.46, askSize: 10, priceAgeS: 0 }).feeUsd).toBe(0.1739)
     expect(orderFee('kalshi', 0.5, 4)).toBe(0.07)
+    // Kalshi's real charge for 6 at 72c was $0.0847, not $0.09 (2 December 2026).
+    expect(orderFee('kalshi', 0.72, 6)).toBe(0.0847)
   })
 })
 

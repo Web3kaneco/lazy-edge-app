@@ -1,4 +1,4 @@
-// The desk's data tools (2026-11-21: "a data source that can come back
+// The desk's data tools (the owner, 2026-11-21: "a data source that can come back
 // and forth and answer these questions"). Read only. The model asks; the app
 // calls the Lazy Edge API with the user's own key, or reads the user's own
 // ledger, here on this computer, and hands back a trimmed result. Nothing a

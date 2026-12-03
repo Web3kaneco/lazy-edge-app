@@ -17,6 +17,13 @@ export type SecretName =
   | 'polymarket.privateKey'
   | 'polymarket.funder'
   | 'polymarket.apiCreds'
+  | 'novig.keyId'
+  | 'novig.privateKeyPem'
+  | 'novig.environment'
+  // The bots' own subaccount and its trading key, made by the app with the
+  // management key (2026-12-02). The private half never leaves this computer.
+  | 'novig.tradingKeyId'
+  | 'novig.tradingKeyPem'
   | 'ai.anthropic'
   | 'ai.openai'
   | 'ai.xai'
@@ -34,18 +41,28 @@ function data(): Data {
   return cache
 }
 
-function persist(next: Data): Promise<void> {
-  cache = next
-  const snapshot = JSON.stringify(next)
-  queue = queue.then(async () => {
+// Changes the vault on disk first and in memory only once the disk holds it,
+// so the Keys screen never says "saved" for a key that would be gone after a
+// restart (2026-12-02: a Novig key showed saved while vault.bin was unchanged).
+// Changes run one at a time, each from the last one that reached the disk.
+function persist(change: (d: Data) => Data): Promise<void> {
+  const run = queue.then(async () => {
+    const next = change({ ...data() })
     const tmp = `${file()}.tmp`
-    writeFileSync(tmp, await safeStorage.encryptStringAsync(snapshot))
-    renameSync(tmp, file()) // write then rename: a crash never corrupts the only copy
+    try {
+      writeFileSync(tmp, await safeStorage.encryptStringAsync(JSON.stringify(next)))
+      renameSync(tmp, file()) // write then rename: a crash never corrupts the only copy
+    } catch (err) {
+      throw new Error(`Could not save to ${file()}: ${(err as Error).message}. Nothing was changed; close any program that may have the file open and try again.`)
+    }
+    cache = next
   })
-  return queue
+  // A failed save is reported to its caller and never blocks the next one.
+  queue = run.catch(() => {})
+  return run
 }
 
-const HINTED = new Set(['kalshi.keyId', 'polymarket.funder', 'ai.ollamaUrl'])
+const HINTED = new Set(['kalshi.keyId', 'polymarket.funder', 'ai.ollamaUrl', 'novig.keyId', 'novig.environment', 'novig.tradingKeyId'])
 
 export const vault = {
   async init(): Promise<void> {
@@ -54,7 +71,7 @@ export const vault = {
     const { result, shouldReEncrypt } = await safeStorage.decryptStringAsync(readFileSync(file()))
     cache = JSON.parse(result)
     // The OS rotated its key; rewrite under the new one.
-    if (shouldReEncrypt) await persist(cache!)
+    if (shouldReEncrypt) await persist((d) => d)
   },
 
   get(name: SecretName): string | null {
@@ -64,13 +81,11 @@ export const vault = {
   async set(name: SecretName, value: string): Promise<void> {
     const trimmed = value.trim()
     if (!trimmed) throw new Error(`empty value for ${name}`)
-    await persist({ ...data(), [name]: trimmed })
+    await persist((d) => ({ ...d, [name]: trimmed }))
   },
 
   async remove(name: SecretName): Promise<void> {
-    const next = { ...data() }
-    delete next[name]
-    await persist(next)
+    await persist((d) => { delete d[name]; return d })
   },
 
   // The only view the renderer gets. Identifiers show their last four
@@ -78,7 +93,8 @@ export const vault = {
   // API keys and tokens show nothing at all.
   describe(): Record<string, { set: boolean; hint: string }> {
     const out: Record<string, { set: boolean; hint: string }> = {}
-    for (const [k, v] of Object.entries(data())) out[k] = { set: true, hint: v && HINTED.has(k) ? `…${v.slice(-4)}` : '' }
+    // The Novig environment is a choice, not a secret, so it shows whole.
+    for (const [k, v] of Object.entries(data())) out[k] = { set: true, hint: k === 'novig.environment' ? (v ?? '') : v && HINTED.has(k) ? `…${v.slice(-4)}` : '' }
     return out
   }
 }

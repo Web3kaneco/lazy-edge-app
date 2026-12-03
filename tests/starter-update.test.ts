@@ -7,7 +7,7 @@ import { STARTERS, starterChanges, starterFingerprint, withStarter } from '../sr
 
 const props = () => BotSettings.parse(STARTERS.find((s) => s.key === 'nba-props')!.build())
 
-// 2026-11-20: a copy of the props starter from an older version kept
+// The owner, 2026-11-20: a copy of the props starter from an older version kept
 // pregame and Q1 on and spent its trades before the second quarter.
 describe('starter updates', () => {
   it('a copy saved with an older starter differs, and takes the new settings but keeps its name and how it runs', () => {

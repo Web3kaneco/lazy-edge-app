@@ -7,7 +7,7 @@ import { HttpError, requestJson } from './http'
 export class PlanInactiveError extends Error {}
 export class NotSignedInError extends Error {}
 
-export async function api<T = any>(path: string, query: Record<string, string | number | boolean | undefined> = {}): Promise<T> {
+export async function api<T = any>(path: string, query: Record<string, string | number | boolean | undefined> = {}, post?: unknown): Promise<T> {
   const key = vault.get('lazyedge.apiKey')
   if (!key) throw new NotSignedInError('No Lazy Edge API key yet. Add one in Settings, Keys.')
   const qs = Object.entries(query)
@@ -15,7 +15,8 @@ export async function api<T = any>(path: string, query: Record<string, string | 
     .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
     .join('&')
   try {
-    return await requestJson<T>(`${API_BASE}${path}${qs ? `?${qs}` : ''}`, { headers: { Authorization: `Bearer ${key}` } })
+    // A POST here only prices; it places nothing.
+    return await requestJson<T>(`${API_BASE}${path}${qs ? `?${qs}` : ''}`, { headers: { Authorization: `Bearer ${key}` }, ...(post !== undefined ? { method: 'POST', body: post } : {}) })
   } catch (err) {
     // A 402 means the plan is not active right now; the same key works again
     // as soon as it is (agent guide, Account).
@@ -42,8 +43,16 @@ export const lazyedge = {
   nbaResults: (date?: string, gameId?: string) => api<any>('/v1/nba/results', { date, game_id: gameId }),
   // The night's NBA tickets, for a bot that buys the API's own combos.
   nbaTickets: () => api<any>('/v1/nba/tickets'),
+  // Same game NBA pairs whose legs move together, counted from the API's
+  // simulation (2026-12-03), for the combo picker.
+  // Every rung, not only the one nearest 50c, so the picker has more to
+  // choose from; our rules then pick.
+  nbaCombos: () => api<any>('/v1/nba/combos', { all_rungs: true }),
   // The week's NFL slips and same-game pairs, for a bot that buys them.
   nflSuggested: () => api<any>('/v1/nfl/parlay/suggested'),
+  // Our chance that every leg hits, same game legs priced together with the
+  // measured correlation (the combo picker, 2026-12-03).
+  nflParlayPrice: (body: unknown) => api<any>('/v1/nfl/parlay/price', {}, body),
   nflEdges: () => api<any>('/v1/nfl/edges', { include_no_edge: true }),
   nflBoard: (gameId: string) => api<any>(`/v1/nfl/board/${encodeURIComponent(gameId)}`, { ranked_only: true }),
   nflLivePlays: () => api<any>('/v1/nfl/live-plays', { include_props: true }),
@@ -58,6 +67,13 @@ export const lazyedge = {
   // Points, rebounds and assists for every game on the slate, with the chance
   // of the over pregame and live, the Kalshi contract and its live price.
   nbaProps: () => api<any>('/v1/nba/props'),
+  // Novig's NBA player props with both sides' quotes and outcome ids
+  // (lazyedge pull request 1025, live 2026-12-02).
+  nbaNovigProps: () => api<any>('/v1/nba/novig/props'),
+  // Novig's NBA and NFL game lines (moneyline, every spread and total rung)
+  // with both sides' quotes and outcome ids, one row per game.
+  nbaNovig: () => api<any>('/v1/nba/novig'),
+  nflNovig: () => api<any>('/v1/nfl/novig'),
   nbaSpreadLadder: (gameId: string) => api<any>(`/v1/nba/spread-ladder/${encodeURIComponent(gameId)}`, { venue: 'kalshi' }),
   wcEdges: () => api<any>('/v1/wc/edges')
 }

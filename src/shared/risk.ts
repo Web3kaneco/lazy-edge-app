@@ -1,4 +1,4 @@
-// Risk and reward (2026-11-21): what a play really offers, and how a
+// Risk and reward (the owner, 2026-11-21): what a play really offers, and how a
 // bot really makes or loses its money. An underdog with an edge wins rarely
 // and pays big; a favorite wins often and loses big; both only pay if the
 // chance is honest. Every number here is plain arithmetic on the honest

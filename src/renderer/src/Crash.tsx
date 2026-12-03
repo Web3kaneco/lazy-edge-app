@@ -1,4 +1,4 @@
-// What the window shows when a screen fails (2026-11-23: "app started
+// What the window shows when a screen fails (2026-11-23: the owner, "app started
 // crashing when switching to night mode"). Without this, one screen's error
 // blanked the whole window and left nothing to read. Trading runs in the
 // background process and is not touched by a screen failing; this says so,

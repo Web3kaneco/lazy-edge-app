@@ -3,7 +3,7 @@ import { DEFAULT_ACCOUNT, defaultBot } from '../src/shared/ruleset'
 import { AccountSettings } from '../src/shared/schema'
 import { botVenues, liveProblem } from '../src/shared/venues'
 
-// 2026-11-20: a bot set to Live with paper still in its venues showed a
+// The owner, 2026-11-20: a bot set to Live with paper still in its venues showed a
 // red LIVE badge and sent nothing all night. One switch, venues follow keys.
 const bot = (venues: ('paper' | 'kalshi' | 'polymarket')[] = []) => {
   const b = defaultBot('b', 'Test bot')

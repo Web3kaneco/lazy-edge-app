@@ -44,7 +44,7 @@ export interface ComboPick {
 // longer changes, and only while none of its games has tipped. A pick without
 // a ticker or a price, or two picks on one game, makes the ticket unusable.
 //
-// From 25 November the API's tickets can carry player props. the owner chose
+// From 25 November the API's tickets can carry player props. The owner chose
 // straight props only (24 November), and a prop leg and its own team's win
 // on one game slipped past the one game check, which compared whole market
 // names. A ticket with any pick that is not a game winner is skipped, and
@@ -78,13 +78,13 @@ export function apiTicketPicks(body: unknown, now: number): ComboPick[] {
 }
 
 // The game a Kalshi NBA ticker belongs to, the same for its winner, spread,
-// total and every player prop: 26NOV24BOSWAS in KXNBAREB-26NOV24BOSWAS-BOSJTATUM0-6.
+// total and every player prop: 99JAN24BOSWAS in KXNBAREB-99JAN24BOSWAS-BOSJTAMER0-6.
 export function gameCodeOf(ticker: string): string {
   return (ticker.split('-')[1] ?? ticker).toUpperCase()
 }
 
 // The ticker without its last segment: right for game markets
-// (KXNBAGAME-26NOV23MEMCHA-MEM), not for player props, whose event is one
+// (KXNBAGAME-99JAN23MEMCHA-MEM), not for player props, whose event is one
 // segment shorter again. Used here only to keep two legs from one market;
 // the event sent to Kalshi comes from its combo list (comboEventOf).
 export function eventOf(contract: string): string {

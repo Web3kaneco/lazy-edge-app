@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { tradingDay } from '@shared/day'
 import { heldNote } from '@shared/limits'
 import type { AccountSettings, BotSettings } from '@shared/schema'
-import { liveProblem } from '@shared/venues'
+import type { OpenTrade } from '@shared/opentrades'
+import { liveProblem, type NovigReading } from '@shared/venues'
 import { ago, api, usd, type EngineState, type Ticket } from '../api'
 import { Tip } from '../ui'
 
@@ -36,7 +37,8 @@ export function Dashboard({ engine, onSendDay }: { engine: EngineState | null; o
       })}
 
       <div className="grid cols-4">
-        {(['paper', 'kalshi', 'polymarket'] as const).map((v) => {
+        {/* Polymarket shows only once it has a key, so the row stays one line. */}
+        {(['paper', 'kalshi', 'polymarket'] as const).filter((v) => v !== 'polymarket' || engine?.venues[v]?.configured).map((v) => {
           // The headline is the account's total value; the line under it splits
           // that into spendable cash and money sitting in open trades.
           const s = engine?.venues[v]
@@ -55,6 +57,7 @@ export function Dashboard({ engine, onSendDay }: { engine: EngineState | null; o
             </div>
           )
         })}
+        {engine?.novig && <NovigCard n={engine.novig} />}
         <div className="card">
           <h2>Today's profit</h2>
           <div className={`stat ${pnl((v) => v !== 'paper') < 0 ? 'bad' : ''}`}>{usd(pnl((v) => v !== 'paper'))}</div>
@@ -65,6 +68,8 @@ export function Dashboard({ engine, onSendDay }: { engine: EngineState | null; o
       </div>
 
       {engine && account && <InPlay limits={engine.limits} account={account} bots={bots} />}
+
+      <OpenTrades cycleAt={engine?.lastCycleAt ?? null} />
 
       <div className="card" style={{ marginTop: 14 }}>
         <h2>Decisions<span className="muted small">· {engine?.signals ?? 0} signals last cycle · {ago(engine?.lastCycleAt ?? null)}</span></h2>
@@ -117,6 +122,91 @@ function InPlay({ limits: l, account, bots }: { limits: EngineState['limits']; a
         </div>
       ) : (
         <p className="small muted" style={{ margin: '10px 0 0' }}>No limit has held a play back today.</p>
+      )}
+    </div>
+  )
+}
+
+// Novig beside the other accounts. Read only until bots trade there.
+function NovigCard({ n }: { n: NovigReading }) {
+  return (
+    <div className="card">
+      <h2>{n.environment === 'production' ? 'Novig (real money)' : 'Novig paper (play money)'}</h2>
+      {!n.configured ? (
+        <>
+          <div className="stat"><span className="muted small">not connected</span></div>
+          <div className="stat-label">Add a Novig key on Settings, Keys.</div>
+        </>
+      ) : n.error ? (
+        <div className="small bad" style={{ marginTop: 6 }}>{n.error}</div>
+      ) : n.at === null ? (
+        <div className="stat"><span className="muted small">reading…</span></div>
+      ) : (
+        <>
+          <div className="stat">{usd(n.balanceUsd)}</div>
+          <div className="stat-label has-tip" data-tip="Live bots with Novig ticked under Venues trade the money in the bots' subaccount, up to the Novig cap on the Account screen, and hold each position to settlement.">
+            {n.kind === 'management' ? `in ${n.subaccounts} subaccount${n.subaccounts === 1 ? '' : 's'}` : 'cash'} · bots trade only with Novig ticked
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+// Every open trade with money in it, from the venue's own record, so a trade
+// placed from another computer shows too. Asked again after each cycle; the
+// engine keeps the answer 15 seconds.
+function OpenTrades({ cycleAt }: { cycleAt: number | null }) {
+  const [data, setData] = useState<{ trades: OpenTrade[]; error: string | null } | null>(null)
+  useEffect(() => {
+    void api.openTrades().then(setData).catch((err) => setData({ trades: [], error: (err as Error).message }))
+  }, [cycleAt])
+  useEffect(() => window.lazyedge.on('ticket', () => void api.openTrades().then(setData).catch(() => {})), [])
+  const real = data?.trades.filter((t) => t.venue !== 'paper') ?? []
+  const paper = data?.trades.filter((t) => t.venue === 'paper') ?? []
+  const [show, setShow] = useState<'live' | 'paper'>('live')
+  const [all, setAll] = useState(false)
+  const sum = (xs: OpenTrade[], f: (t: OpenTrade) => number | null): number | null => xs.some((t) => f(t) === null) ? null : xs.reduce((s, t) => s + (f(t) ?? 0), 0)
+  const list = show === 'live' ? real : paper
+  const SHORT = 8
+  const rows = all ? list : list.slice(0, SHORT)
+  const pick = (v: 'live' | 'paper'): void => { setShow(v); setAll(false) }
+  return (
+    <div className="card" style={{ marginTop: 14 }}>
+      <h2>Open trades<Tip text="Every position with money in it. Live is real money from Kalshi's and Novig's own records, so a trade placed from another computer shows too; the bot and play come from this computer's ledger. Worth now is what the contracts could be sold for at the best bid this moment, before fees. Paper is practice money." /></h2>
+      <div className="row" style={{ marginBottom: 10 }}>
+        <button className={`btn ${show === 'live' ? 'primary' : ''}`} onClick={() => pick('live')}>Live ({real.length})</button>
+        <button className={`btn ${show === 'paper' ? 'primary' : ''}`} onClick={() => pick('paper')}>Paper ({paper.length})</button>
+      </div>
+      {data?.error && <div className="note bad small" style={{ marginBottom: 10 }}>{data.error}</div>}
+      {!data ? <p className="muted small">Reading…</p> : !list.length ? (
+        <p className="small muted" style={{ margin: 0 }}>No open {show === 'live' ? 'real money' : 'paper'} trades.</p>
+      ) : (
+        <>
+          <p className="small" style={{ marginTop: 0 }}>
+            {list.length} position{list.length === 1 ? '' : 's'} · cost {usd(sum(list, (t) => t.costUsd))}{show === 'live' && <> · worth now {usd(sum(list, (t) => t.valueUsd))}</>}
+          </p>
+          <table>
+            <thead><tr><th>Placed</th><th>Bot</th><th>Play</th><th>Where</th><th>Side</th><th>Contracts</th><th>Cost</th><th>Worth now</th></tr></thead>
+            <tbody>
+              {rows.map((t) => (
+                <tr key={`${t.venue}|${t.contract}|${t.side}|${t.placedAt ?? ''}`}>
+                  <td className="mono small muted">{t.placedAt ? new Date(t.placedAt).toLocaleString([], { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—'}</td>
+                  <td className="small">{t.bots.length ? t.bots.join(', ') : <span className="muted">not on this computer</span>}</td>
+                  <td className="small">{t.title}</td>
+                  <td className="small">{t.venue === 'paper' ? 'Paper' : t.venue === 'kalshi' ? 'Kalshi' : t.venue === 'novig' ? 'Novig' : t.venue}</td>
+                  <td className="mono small">{t.side.toUpperCase()}</td>
+                  <td className="mono small">{t.contracts}</td>
+                  <td className="mono small">{usd(t.costUsd)}</td>
+                  <td className={`mono small ${t.valueUsd !== null && t.costUsd !== null ? (t.valueUsd >= t.costUsd ? 'good' : 'bad') : 'muted'}`}>{t.venue === 'paper' ? '—' : usd(t.valueUsd)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {list.length > SHORT && (
+            <button className="btn ghost" style={{ marginTop: 8 }} onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${list.length}`}</button>
+          )}
+        </>
       )}
     </div>
   )

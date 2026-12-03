@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { api, useDesk, type ChatProposal } from './api'
 
-// Ask Lazy Edge (2026-11-21: "an overall chat bot in the app"). One
+// Ask Lazy Edge (the owner, 2026-11-21: "an overall chat bot in the app"). One
 // assistant on every screen that looks up what a question needs: the app's
 // state, each bot's settings, the audit, today's activity, the board, the
 // Lazy Edge data and the user's own record. It can draft a settings change;

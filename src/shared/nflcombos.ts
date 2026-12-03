@@ -1,10 +1,10 @@
-// The API's NFL slips as Kalshi combos (2026-11-21: "the NFL combos
+// The API's NFL slips as Kalshi combos (the owner, 2026-11-21: "the NFL combos
 // still work, we just have to map them; there are a lot more, so we need
 // limits and a ranking").
 //
 // The API prices its slips at sportsbook lines with no Kalshi tickers. Kalshi
 // lists the same props as one event per game and stat (KXNFLPASSYDS-
-// 26NOV22ARIKC) with a market per player and rung ("Patrick Mahomes: 250+",
+// 99JAN22ARIKC) with a market per player and rung ("Pat Homes: 250+",
 // YES above 249.5). A leg maps when its game, stat, player and a rung near its
 // line are all found:
 //   - an over takes the highest Kalshi rung at or under its line, an under
@@ -64,7 +64,7 @@ export function nflSlips(body: unknown): Slip[] {
 
 export interface KalshiRung { ticker: string; event: string; player: string; floor: number }
 
-// Kalshi's markets for one game and stat as rungs: "Patrick Mahomes: 250+" is
+// Kalshi's markets for one game and stat as rungs: "Pat Homes: 250+" is
 // YES above 249.5.
 export function kalshiRungs(event: string, markets: unknown): KalshiRung[] {
   const out: KalshiRung[] = []
@@ -84,7 +84,7 @@ export function nameKey(name: string): string {
 }
 export const initialKey = (name: string): string => { const k = nameKey(name).split(' '); return k.length > 1 ? `${k[0]![0]} ${k[k.length - 1]}` : k[0] ?? '' }
 
-// The Kalshi game code (26NOV22NYJLAC) from a Kalshi game ticker.
+// The Kalshi game code (99JAN22NYJLAC) from a Kalshi game ticker.
 export const kalshiGameCode = (ticker: string | undefined): string | null => {
   const parts = String(ticker ?? '').split('-')
   return parts.length >= 2 && parts[1] ? parts[1] : null

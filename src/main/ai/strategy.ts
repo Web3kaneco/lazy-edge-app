@@ -97,7 +97,7 @@ ${JSON.stringify(defaults, null, 2)}
 How to read the Lazy Edge data the bot trades on:
 ${guide}`
 
-// Editing a bot the user already has (2026-11-20: "just type things in
+// Editing a bot the user already has (the owner, 2026-11-20: "just type things in
 // to the AI and have it do the settings"). The model starts from that bot,
 // changes only what the request asks, and never touches money: trade size,
 // sizing, the loss stop, or paper or live. Those stay the user's.

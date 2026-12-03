@@ -1,4 +1,4 @@
-// The settings audit (2026-11-21: "these are things I want the local AI
+// The settings audit (the owner, 2026-11-21: "these are things I want the local AI
 // to do in the complete system"). Plain checks on every bot that is on, the
 // same ones a person would make by reading each bot: settings that cancel
 // each other, a live bot that cannot trade, bots that bet against each other,

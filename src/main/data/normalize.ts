@@ -135,7 +135,7 @@ export interface NflMarketMap {
 
 // A book consensus moneyline row names a team ("NYJ wins") with our chance
 // and no venue contract. The game's own Kalshi moneyline tickers from the
-// market map end in each team's code (KXNFLGAME-26NOV22NYJLAC-NYJ), so a row
+// market map end in each team's code (KXNFLGAME-99JAN22NYJLAC-NYJ), so a row
 // whose team matches one exactly becomes a play on YES of that ticker
 // (2026-11-21: Kaneco's bot could not trade most NFL picks for want of one).
 // A team that matches neither ticker, or a ticker another row already

@@ -1,4 +1,4 @@
-// Paper trials (2026-11-20): try an AI change on a paper copy beside
+// Paper trials (the owner, 2026-11-20): try an AI change on a paper copy beside
 // the real bot, then accept it onto the bot or drop it, on the record of both
 // since the trial began. Shown on the Desk.
 import type { BotSettings } from './schema'

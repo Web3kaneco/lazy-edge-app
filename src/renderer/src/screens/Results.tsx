@@ -6,7 +6,7 @@ import { botRisk, botRiskLines } from '@shared/risk'
 import type { BotSettings } from '@shared/schema'
 import { diffSettings } from '@shared/share'
 import { ago, api, usd, type AccuracyState, type Ticket } from '../api'
-import { Tip } from '../ui'
+import { Segments, Tip } from '../ui'
 
 type Venue = 'all' | 'paper' | 'live'
 
@@ -20,7 +20,7 @@ const VERDICT: Record<Segment['verdict'], { text: string; cls: string }> = {
 const pct = (p: number): string => `${(p * 100).toFixed(1)}%`
 const cents = (c: number): string => `${c >= 0 ? '+' : '−'}${Math.abs(c).toFixed(1)}c`
 
-// Risk and reward (2026-11-21): how the money was really made or lost.
+// Risk and reward (the owner, 2026-11-21): how the money was really made or lost.
 // Win rate against what the prices needed, what our chances said against what
 // happened, average win against average loss, and long shots against
 // favorites, since chasing the edge mostly buys long shots.
@@ -74,9 +74,19 @@ export function Results() {
   }, [days])
   useEffect(() => { void api.accuracy().then(setAcc) }, [tickets])
 
-  const bots = useMemo(() => [...new Map(tickets.map((t) => [t.botId, t.botName])).entries()], [tickets])
+  // Every bot with trades in the window, once under Live and once under Paper
+  // as its trades were, A to Z; the list follows the Live or Paper choice.
+  const botList = useMemo(() => {
+    const m = new Map<string, { id: string; name: string; mode: 'live' | 'paper' }>()
+    for (const t of tickets) {
+      const mode = t.venue === 'paper' ? 'paper' : 'live'
+      m.set(`${mode}|${t.botId}`, { id: t.botId, name: t.botName, mode })
+    }
+    return [...m.values()].sort((a, b) => a.name.localeCompare(b.name))
+  }, [tickets])
+  const shownBot = botList.some((b) => b.id === bot && (venue === 'all' || b.mode === venue)) ? bot : 'all'
   const base = tickets.filter((t) =>
-    (venue === 'all' || (venue === 'paper') === (t.venue === 'paper')) && (bot === 'all' || t.botId === bot))
+    (venue === 'all' || (venue === 'paper') === (t.venue === 'paper')) && (shownBot === 'all' || t.botId === shownBot))
   // Proven: a live fill, or a paper fill the accuracy check backed with a real
   // trade or a recorded book.
   const proven = (t: Ticket): boolean => t.venue !== 'paper' || ['confirmed', 'book_only'].includes(acc?.entries[t.id]?.fill?.verdict ?? '')
@@ -91,26 +101,26 @@ export function Results() {
   return (
     <>
       <h1>Results</h1>
-      <p className="lede">What won and what lost, from your own settled trades, broken down every way a setting can change. A pattern is only called winning or losing once it is unlikely to be luck.</p>
+      <p className="lede">Your settled trades, broken down. A pattern is only called winning or losing once it is unlikely to be luck.</p>
 
+      {/* One row (the owner, 2026-12-03: "clean and simple"): Live or Paper first,
+          then the window, then one bot from a list grouped the same way. */}
       <div className="filters">
-        <div className="group">
-          <span>Window</span>
-          {[7, 30, 90, 365].map((d) => <button key={d} className={`chip ${days === d ? 'on' : ''}`} onClick={() => setDays(d)}>{d === 365 ? '1 year' : `${d} days`}</button>)}
-        </div>
-        <div className="group">
-          <span>Money</span>
-          {([['all', 'All'], ['paper', 'Paper'], ['live', 'Live']] as const).map(([k, l]) => <button key={k} className={`chip ${venue === k ? 'on' : ''}`} onClick={() => setVenue(k)}>{l}</button>)}
-        </div>
-        <div className="group">
-          <span>Bot</span>
-          <button className={`chip ${bot === 'all' ? 'on' : ''}`} onClick={() => setBot('all')}>All</button>
-          {bots.map(([id, name]) => <button key={id} className={`chip ${bot === id ? 'on' : ''}`} onClick={() => setBot(id)}>{name}</button>)}
-        </div>
-        <div className="group">
-          <span>Fills<Tip text="Proven only leaves out paper fills the accuracy check could not back with a real Kalshi trade or a recorded order book, and fills that came in better than every real trade nearby." /></span>
-          {([['all', 'All'], ['proven', 'Proven only']] as const).map(([k, l]) => <button key={k} className={`chip ${fills === k ? 'on' : ''}`} onClick={() => setFills(k)}>{l}</button>)}
-        </div>
+        <Segments options={['Live', 'Paper', 'All'] as const} value={venue === 'live' ? 'Live' : venue === 'paper' ? 'Paper' : 'All'} onChange={(v) => setVenue(v === 'Live' ? 'live' : v === 'Paper' ? 'paper' : 'all')} />
+        <Segments options={['7 days', '30 days', '90 days', '1 year'] as const} value={days === 365 ? '1 year' : `${days} days` as '7 days'} onChange={(v) => setDays(v === '1 year' ? 365 : Number(v.split(' ')[0]))} />
+        <select value={shownBot} onChange={(e) => setBot(e.target.value)} aria-label="Bot" style={{ minWidth: 200 }}>
+          <option value="all">{venue === 'live' ? 'All live bots' : venue === 'paper' ? 'All paper bots' : 'All bots'}</option>
+          {(['live', 'paper'] as const).filter((m) => venue === 'all' || venue === m).map((m) => {
+            const group = botList.filter((b) => b.mode === m)
+            return group.length ? <optgroup key={m} label={m === 'live' ? 'Live' : 'Paper'}>{group.map((b) => <option key={`${m}|${b.id}`} value={b.id}>{b.name}</option>)}</optgroup> : null
+          })}
+        </select>
+        {venue !== 'live' && (
+          <label className="small muted row" style={{ gap: 6 }}>
+            <input type="checkbox" checked={fills === 'proven'} onChange={(e) => setFills(e.target.checked ? 'proven' : 'all')} />
+            Proven fills only<Tip text="Leaves out paper fills the accuracy check could not back with a real Kalshi trade or a recorded order book, and fills that came in better than every real trade nearby." />
+          </label>
+        )}
       </div>
 
       <div className="grid cols-4">
@@ -136,7 +146,7 @@ export function Results() {
         </div>
       </div>
 
-      <RiskReward tickets={scoped} who={bot === 'all' ? 'All bots' : bots.find(([id]) => id === bot)?.[1] ?? 'This bot'} />
+      <RiskReward tickets={scoped} who={shownBot === 'all' ? (venue === 'live' ? 'All live bots' : venue === 'paper' ? 'All paper bots' : 'All bots') : botList.find((b) => b.id === shownBot)?.name ?? 'This bot'} />
 
       <Accuracy tickets={base} acc={acc} setAcc={setAcc} />
 

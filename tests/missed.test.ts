@@ -32,12 +32,12 @@ describe('the missed plays record', () => {
 
   it('keeps every combo the bot looked at, once per outcome a day, with its legs and prices', () => {
     const now = Date.UTC(2026, 10, 24, 2, 0)
-    const pick = { legs: [{ contract: 'KXNBAGAME-26NOV23OKCIND-OKC', side: 'yes', title: 'OKC over IND', ourP: 0.7, askC: 66 }, { contract: 'KXNBAGAME-26NOV23CLECHI-CLE', side: 'yes', title: 'CLE over CHI', ourP: 0.65, askC: 60 }], chance: 0.455, legsPriceC: 39.6 }
+    const pick = { legs: [{ contract: 'KXNBAGAME-99JAN23OKCIND-OKC', side: 'yes', title: 'OKC over IND', ourP: 0.7, askC: 66 }, { contract: 'KXNBAGAME-99JAN23CLECHI-CLE', side: 'yes', title: 'CLE over CHI', ourP: 0.65, askC: 60 }], chance: 0.455, legsPriceC: 39.6 }
     missed.combo('combos', 'combo:a+b', pick, 'combo_skipped', 'no quote', now)
     missed.combo('combos', 'combo:a+b', pick, 'combo_skipped', 'no quote', now + 60_000)
     missed.combo('combos', 'combo:a+b', pick, 'filled', 'YES 1 @ 38c', now + 120_000)
     const c = rows().filter((r) => r.type === 'combo')
     expect(c.map((r) => r.outcome)).toEqual(['combo_skipped', 'filled'])
-    expect(c[0]).toMatchObject({ botId: 'combos', chance: 0.455, legsPriceC: 39.6, legs: [{ contract: 'KXNBAGAME-26NOV23OKCIND-OKC', ourP: 0.7, askC: 66 }, { title: 'CLE over CHI' }] })
+    expect(c[0]).toMatchObject({ botId: 'combos', chance: 0.455, legsPriceC: 39.6, legs: [{ contract: 'KXNBAGAME-99JAN23OKCIND-OKC', ourP: 0.7, askC: 66 }, { title: 'CLE over CHI' }] })
   })
 })

@@ -36,6 +36,8 @@ export interface GateContext {
   // Open cost already committed on this game by this bot, in dollars.
   gameExposureUsd: number
   accountOpenExposureUsd: number
+  // Real money open on Novig, against the account's Novig cap.
+  novigOpenUsd?: number
   botDailyPnlUsd: number
   accountDailyPnlUsd: number
   botTradesToday: number
@@ -87,6 +89,9 @@ interface Candidate {
   ev: number
   // A bid below the ask, in cents, when the ask itself does not pass.
   bidC?: number
+  // Every venue the route looked at, with its price and EV or why it was
+  // passed over, so a ticket shows the comparison, not only the winner.
+  compared?: string[]
 }
 
 // The gates that need no price: settings, side, clock and pace. The
@@ -234,7 +239,7 @@ export function preGates(signal: Signal, bot: BotSettings, account: AccountSetti
   }
   // The pace and loss stops guard money, so they hold live bots only. A paper
   // bot is a test, and a test that stops at 40 trades measures nothing after
-  // them (2026-11-20: the props test ran out at 7:46 PM).
+  // them (the owner, 2026-11-20: the props test ran out at 7:46 PM).
   if (!live) return null
   if (ctx.botTradesToday >= bot.guards.maxTradesPerDay) return skip('max_trades_today')
   if (ctx.botDailyPnlUsd <= -bot.guards.maxDailyDrawdownUsd) return skip('bot_drawdown', ctx.botDailyPnlUsd.toFixed(2))
@@ -314,6 +319,8 @@ export function evaluate(signal: Signal, bot: BotSettings, account: AccountSetti
   audit.push(bidC !== undefined
     ? `route ${quote.venue} ask ${(quote.ask * 100).toFixed(0)}c is above the play's value; bid ${bidC}c and wait up to ${bot.entry.bidRestS}s, ev ${ev.toFixed(2)}c with the resting fee`
     : `route ${quote.venue} ask ${(quote.ask * 100).toFixed(0)}c age ${quote.priceAgeS}s ev ${ev.toFixed(2)}c`)
+  // The other venues it was weighed against, when there were any.
+  if ((best.compared?.length ?? 0) > 1) audit.push(`compared ${best.compared!.join('; ')}`)
 
   // 9. Size. Kelly against a real bankroll, then the rails, then the band;
   // or flat, the largest trade amount every time.
@@ -342,6 +349,10 @@ export function evaluate(signal: Signal, bot: BotSettings, account: AccountSetti
     if (sizeUsd > 0 && sizeUsd < bot.size.minTradeUsd) sizeUsd = Math.min(bot.size.minTradeUsd, bot.size.maxTradeUsd)
   }
   if (state?.balanceUsd !== null && state?.balanceUsd !== undefined) sizeUsd = Math.min(sizeUsd, state.balanceUsd)
+  if (live && venue === 'novig') {
+    const room = account.novigMaxOpenUsd - (ctx.novigOpenUsd ?? 0)
+    if (sizeUsd > room) { audit.push(`size held to the $${room.toFixed(2)} left under the $${account.novigMaxOpenUsd} Novig cap`); sizeUsd = room }
+  }
   if (Math.abs(sizeUsd - wantUsd) > 0.005) audit.push(`size band: ${bot.size.sizing} $${wantUsd.toFixed(2)} -> $${sizeUsd.toFixed(2)}`)
 
   const limitPriceC = payC
@@ -394,12 +405,17 @@ function route(
   const allowed = botVenues(bot, ctx.keyed)
   if (live && allowed.length === 0) return skip('no_venue', 'no Kalshi or Polymarket key is saved; add one on the Keys screen')
   const reasons: string[] = []
+  const passed: string[] = []
   let best: Candidate | null = null
   // The best bid below the ask, kept only when no ask passes.
   let bestBid: Candidate | null = null
 
   for (const q of signal.quotes) {
     if (q.venue === 'paper') continue
+    // A paper bot prices off Kalshi, never Novig: Novig reports a result only
+    // on a position the bots' subaccount holds, so a paper ticket priced there
+    // could never settle (2026-12-02).
+    if (!live && q.venue === 'novig') { reasons.push('novig:paper prices off Kalshi'); continue }
     if (allowed.length > 0 && !allowed.includes(q.venue)) { reasons.push(`${q.venue}:no key`); continue }
     if (q.side !== side) { reasons.push(`${q.venue}:side_conflict`); continue }
     if (live) {
@@ -409,6 +425,8 @@ function route(
       if (bal === null || bal === undefined || bal < bot.size.minTradeUsd) { reasons.push(`${q.venue}:unfunded`); continue }
       const hold = ctx.venues[q.venue]?.hold
       if (hold) { reasons.push(`${q.venue}:${hold}`); continue }
+      // Novig's own cap: no room for the smallest trade means Kalshi is used.
+      if (q.venue === 'novig' && (ctx.novigOpenUsd ?? 0) + bot.size.minTradeUsd > account.novigMaxOpenUsd) { reasons.push(`novig:cap $${account.novigMaxOpenUsd}`); continue }
     }
     if (q.ask === null) { reasons.push(`${q.venue}:no_ask`); continue }
     if (q.priceAgeS === null || q.priceAgeS > bot.entry.maxPriceAgeS) { reasons.push(`${q.venue}:stale`); continue }
@@ -444,10 +462,12 @@ function route(
     const pCal = q.ask + (signal.ourP! - q.ask) * bot.entry.edgeHaircut
     const ev = evCents(pCal, q.ask, q.venue, q.feeRate)
     if (!pick && ev < bot.entry.minEvCents) { tryBid(`${q.venue}:ev ${ev.toFixed(2)}c`); continue }
+    passed.push(`${q.venue} ${askC.toFixed(1)}c ev ${ev.toFixed(2)}c`)
     if (!best || ev > best.ev) best = { quote: { ...q, ask: q.ask }, pCal, ev }
   }
 
-  return best ?? bestBid ?? skip('no_venue', reasons.join(', ') || 'no quotes')
+  const won: Candidate | null = best ?? bestBid
+  return won ? { ...won, compared: [...passed, ...reasons] } : skip('no_venue', reasons.join(', ') || 'no quotes')
 }
 
 // The highest price below the ask, inside the band, where a resting buy still

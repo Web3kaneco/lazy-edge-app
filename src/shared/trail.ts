@@ -1,4 +1,4 @@
-// What happened just before a play was bought (2026-11-24: "lets build
+// What happened just before a play was bought (the owner, 2026-11-24: "lets build
 // out the system for us to use in the app"). Recorded on every ticket and
 // every skip so the nights can be graded by it; no gate reads it yet.
 //

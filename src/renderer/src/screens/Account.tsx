@@ -33,6 +33,7 @@ export function Account({ account, onSaved }: { account: AccountSettings; onSave
         <div className="grid cols-2">
           <NumberField label="Account daily drawdown stop" suffix="$" step={5} value={a.accountDailyDrawdownUsd} measured={DEFAULT_ACCOUNT.accountDailyDrawdownUsd} why="Settled losses after fees since 4 AM, across every live bot together. Paper bots are not affected." onChange={(v) => set((x) => { x.accountDailyDrawdownUsd = v })} />
           <NumberField label="Maximum open exposure" suffix="$" step={10} value={a.accountMaxOpenExposureUsd} measured={DEFAULT_ACCOUNT.accountMaxOpenExposureUsd} why="The most money your live bots together can have in open trades at once. This, not the trade count, is what caps how much is in play."onChange={(v) => set((x) => { x.accountMaxOpenExposureUsd = v })} />
+          <NumberField label="Novig open cap" suffix="$" step={5} value={a.novigMaxOpenUsd} measured={DEFAULT_ACCOUNT.novigMaxOpenUsd} why="The most real money open on Novig at once, inside the maximum open exposure. When a Novig trade does not fit, the bot buys on Kalshi instead." onChange={(v) => set((x) => { x.novigMaxOpenUsd = v })} />
         </div>
 
         <div className="section">Day profit lock</div>

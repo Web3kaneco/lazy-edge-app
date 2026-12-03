@@ -227,7 +227,7 @@ describe('settings audit, 2026-11-10', () => {
 
 })
 
-// 2026-11-20: two live bots sent nothing all night because their venues
+// The owner, 2026-11-20: two live bots sent nothing all night because their venues
 // still said paper. A bot's mode is the one live switch; venues follow keys.
 describe('the mode is the live switch, venues follow the keys', () => {
   it('a live bot left on paper in its venues trades on the venue with a key', () => {
