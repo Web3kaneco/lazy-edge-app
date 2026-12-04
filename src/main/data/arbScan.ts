@@ -183,6 +183,8 @@ export interface ArbIO {
   // The live books, read again for a pair the feed priced under $1.
   kalshiBook: (ticker: string, side: Side) => Promise<{ ask: number | null; askSize: number | null } | null>
   novigBook: (outcomeId: string) => Promise<{ ask: number | null; askSize: number | null; feeRate?: number | null } | null>
+  // A pause between book reads, so the scan never crowds the bots' own reads.
+  spacingMs?: number
 }
 
 export interface ArbCandidate extends ArbPair {
@@ -198,6 +200,8 @@ export interface ArbScan {
   candidates: ArbCandidate[]
   closest: ArbPair[]
   errors: string[]
+  // Novig refused a read for its rate limit; the scanner waits before the next scan.
+  rateLimited?: boolean
 }
 
 export async function scanArbs(games: { sport: Sport; gameId: string; code: string }[], io: ArbIO): Promise<ArbScan> {
@@ -238,11 +242,19 @@ export async function scanArbs(games: { sport: Sport; gameId: string; code: stri
   }
   const sorted = [...pairs].sort((a, b) => a.costC - b.costC)
   const candidates: ArbCandidate[] = []
-  // The ten cheapest are read again; more than that in one scan means the
-  // feed is stale, not that the market is giving money away.
-  for (const p of sorted.filter((x) => x.costC < 100).slice(0, 10)) {
+  // The five cheapest are read again, spaced out; more than that in one scan
+  // means the feed is stale, not that the market is giving money away. Novig
+  // refused reads for its rate limit on 3 Dec (ten 429s in one night), and
+  // the bots read the same books, so a refusal stops this scan's reads.
+  let rateLimited = false
+  for (const p of sorted.filter((x) => x.costC < 100).slice(0, RECHECKS)) {
+    if (rateLimited) break
     const k = await read(`book ${p.kalshi.ticker}`, () => io.kalshiBook(p.kalshi.ticker, p.kalshi.side))
+    await pause(io.spacingMs ?? 0)
+    const before = errors.length
     const n = await read(`book ${p.novig.outcomeId}`, () => io.novigBook(p.novig.outcomeId))
+    if (errors.slice(before).some((e) => /\b429\b|RATE_LIMIT/i.test(e))) rateLimited = true
+    await pause(io.spacingMs ?? 0)
     let book: ArbCandidate['book'] = null
     if (k && n) {
       const kAsk = okAsk(k.ask), nAsk = okAsk(n.ask)
@@ -257,5 +269,8 @@ export async function scanArbs(games: { sport: Sport; gameId: string; code: stri
     }
     candidates.push({ ...p, book, confirmed: book?.costC !== null && book?.costC !== undefined && book.costC < 100 })
   }
-  return { games: games.length, compared: pairs.length, candidates, closest: sorted.slice(0, 5), errors }
+  return { games: games.length, compared: pairs.length, candidates, closest: sorted.slice(0, 5), errors, rateLimited }
 }
+
+const RECHECKS = 5
+const pause = (ms: number): Promise<void> => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve())

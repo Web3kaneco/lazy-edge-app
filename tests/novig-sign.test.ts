@@ -1,11 +1,11 @@
-import { generateKeyPairSync, verify } from 'node:crypto'
+﻿import { generateKeyPairSync, verify } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { canonicalQuery, novigKey, novigSignature, novigStringToSign } from '../src/main/venues/novigSign'
 
 // Novig's own published test key and vectors (docs.novig.com/api-reference/
 // spec-files/signing-vectors.json, keypair "ed25519-test-1", labelled TEST KEY,
 // NOT FOR PRODUCTION USE).
-const TEST_PEM = '-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIJvNzamVA44euwrCHa4ZdHbACbiOx+HIYd07z4WUnIL3\n-----END PRIVATE KEY-----\n'
+const TEST_PEM = '-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIJvNzamVA44euwrCHa4ZdHbACbiOx+HIYd07z4WUnIL3\n-----END PRIVATE KEY-----\n' // gitleaks:allow (Novig's published TEST KEY)
 const EMPTY = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
 
 describe('Novig request signing', () => {

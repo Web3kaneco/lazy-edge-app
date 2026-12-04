@@ -51,7 +51,10 @@ const BOARD_EVERY_MS = 5 * 60_000 // pregame boards move slowly; live plays are 
 // One spread ladder call per live NBA game; every 30s keeps a full slate well
 // inside the basic tier's 60 requests a minute.
 const NBA_LADDER_EVERY_MS = 30_000
-const ARB_SCAN_EVERY_MS = 60_000
+// Every three minutes (one was ten Novig rate limit refusals on 3 Dec), and
+// quiet for ten after Novig refuses a read.
+const ARB_SCAN_EVERY_MS = 3 * 60_000
+const ARB_QUIET_MS = 10 * 60_000
 const NBA_PROPS_EVERY_MS = 30_000
 // NFL slips priced each pass, the likeliest first (2026-11-21).
 const NFL_SLIPS_PRICED = 20
@@ -445,8 +448,9 @@ export class Supervisor extends EventEmitter {
   // places nothing and never waits in the cycle.
   private arbScanAt = 0
   private arbScanning = false
+  private arbQuietUntil = 0
   private maybeScanArbs(signals: Signal[]): void {
-    if (this.arbScanning || Date.now() - this.arbScanAt < ARB_SCAN_EVERY_MS || !this.venues.novig.configured()) return
+    if (this.arbScanning || Date.now() - this.arbScanAt < ARB_SCAN_EVERY_MS || Date.now() < this.arbQuietUntil || !this.venues.novig.configured()) return
     const games = gameCodesFrom(signals)
     if (!games.length) return
     this.arbScanning = true
@@ -457,8 +461,12 @@ export class Supervisor extends EventEmitter {
       novigProps: () => lazyedge.nbaNovigProps(),
       eventMarkets: (event) => kalshi.eventMarkets(event, ARB_SCAN_EVERY_MS / 2),
       kalshiBook: (ticker, side) => kalshi.quote(ticker, side),
-      novigBook: (outcomeId) => this.venues.novig.quote(outcomeId, 'yes')
+      novigBook: (outcomeId) => this.venues.novig.quote(outcomeId, 'yes'),
+      spacingMs: 400
     }).then((scan) => {
+      // Novig said slow down: no scan for ten minutes, so the bots keep
+      // their Novig reads.
+      if (scan.rateLimited) this.arbQuietUntil = Date.now() + ARB_QUIET_MS
       logArbScan(scan)
       keepSample('arb-scan', { games: scan.games, compared: scan.compared, candidates: scan.candidates.length, confirmed: scan.candidates.filter((c) => c.confirmed).length, closest: scan.closest, errors: scan.errors })
     }).catch(() => undefined).finally(() => { this.arbScanning = false })
@@ -1225,9 +1233,13 @@ export class Supervisor extends EventEmitter {
       if (ask < 1) return say('combo_skipped', `not one contract fits the $${budgetUsd} budget at our ${(pick.chance * 100).toFixed(1)}%`)
       rfq = await kalshi.createRfq(market, { contracts: ask })
       let best: ReturnType<typeof bestQuote<{ id: string; yesBidC: number; noBidC: number; contracts: number }>> = null
+      const multiplied = pick.legs.reduce((p, l) => p * l.ourP, 1)
+      const comboRefC = pick.legsPriceC * (multiplied > 0 ? Math.max(1, pick.chance / multiplied) : 1)
       for (let i = 0; i < COMBO_QUOTE_WAIT_S && !best; i++) {
         await new Promise((r) => setTimeout(r, 1000))
-        best = bestQuote(await kalshi.rfqQuotes(rfq), pick.legsPriceC, pricing.confirmed)
+        // Legs that move together are worth more than multiplied; a fair
+        // quote is checked against that (shared/combos.ts quotePrice).
+        best = bestQuote(await kalshi.rfqQuotes(rfq), pick.legsPriceC, pricing.confirmed, comboRefC)
       }
       if (!best) return say('combo_skipped', `no quote that adds up within ${COMBO_QUOTE_WAIT_S}s for legs worth ${pick.legsPriceC}c`)
       const priceC = best.price.buyYesC!

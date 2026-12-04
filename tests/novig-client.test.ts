@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+﻿import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // The requests the client sends, answered from `reply`.
 const calls: { url: string; method: string; headers: Record<string, string> }[] = []
@@ -19,7 +19,7 @@ const { NovigClient, novigProblem } = await import('../src/main/venues/novig')
 const { HttpError } = await import('../src/main/data/http')
 
 // Novig's published test key, labelled TEST KEY, NOT FOR PRODUCTION USE.
-const TEST_PEM = '-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIJvNzamVA44euwrCHa4ZdHbACbiOx+HIYd07z4WUnIL3\n-----END PRIVATE KEY-----\n'
+const TEST_PEM = '-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIJvNzamVA44euwrCHa4ZdHbACbiOx+HIYd07z4WUnIL3\n-----END PRIVATE KEY-----\n' // gitleaks:allow (Novig's published TEST KEY)
 
 describe('the Novig connection', () => {
   beforeEach(() => { calls.length = 0; for (const k of Object.keys(secrets)) delete secrets[k] })

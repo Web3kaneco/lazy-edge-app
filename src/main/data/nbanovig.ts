@@ -32,7 +32,13 @@ export function attachNovigQuotes(signals: Normalized['signals'], rows: unknown)
     const pool = byGameStat.get(`${s.gameId}|${s.prop.stat}`) ?? []
     let mine = pool.filter((r) => nameKey(r.player!) === nameKey(s.prop!.player!))
     if (!mine.length) mine = pool.filter((r) => initialKey(r.player!) === initialKey(s.prop!.player!))
-    const row = mine.find((r) => sameLine(r.line!, s.prop!.line))
+    // Real money follows this match, so it must be one player and one row at
+    // the line: two players who share an initial and a surname, or two rows,
+    // leave the prop on Kalshi alone (the arb scanner's rule).
+    if (new Set(mine.map((r) => nameKey(r.player!))).size !== 1) continue
+    const atLine = mine.filter((r) => sameLine(r.line!, s.prop!.line))
+    if (atLine.length !== 1) continue
+    const row = atLine[0]
     const side = row ? (s.prop.over ? row.over : row.under) : undefined
     if (!side?.outcome_id) continue
     const q: VenueQuote = {

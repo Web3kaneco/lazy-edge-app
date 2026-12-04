@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { buildParlays, fits, honestLegs, nbaPropLegs, nextLeg, nflBoardLegs, nflPriceBody, parlayOf, nbaComboRows, pairChance, pricedChance, recommend, ruleChance, trustedChance, usableLegs, type Parlay, type PickLeg } from '../src/shared/parlays'
+import { quotePrice } from '../src/shared/combos'
+import { buildParlays, fits, honestLegs, nbaPropLegs, nextLeg, nflBoardLegs, nflPriceBody, parlayOf, nbaComboRows, pairChance, pairProblem, pricedChance, rawLegs, recommend, ruleChance, rulesVerdict, trustedChance, usableLegs, type Parlay, type PickLeg } from '../src/shared/parlays'
 
 const now = Date.parse('2099-02-03T18:00:00Z')
 const later = now + 3 * 3600_000
@@ -95,6 +96,43 @@ describe('the combo picker', () => {
     const out = recommend([mk('a', ['x', 'y'], 0.3, 6), mk('b', ['x', 'z'], 0.3, 5), mk('c', ['w', 'v'], 0.05, 9), mk('d', ['u', 't'], 0.3, 3), mk('e', ['s', 'r'], 0.3, 1)])
     expect(out.filter((p) => p.recommended).map((p) => p.id)).toEqual(['a', 'd'])
     expect(out).toHaveLength(5)
+  })
+
+  it('shows filtered out legs on the feed\'s own chance and says what our rules make of them', () => {
+    const legs = rawLegs([leg({ id: 'a', rawP: 0.53, askC: 50 }), leg({ id: 'b', rawP: 0.45, askC: 50 }), leg({ id: 'c', rawP: 0.8, askC: 50, gameCode: 'G2' })])
+    expect(legs.map((l) => [l.id, l.ourP])).toEqual([['a', 0.53], ['c', 0.8]])
+    // A leg 30 points over is left out by our rules.
+    const wide = rulesVerdict(parlayOf(legs))
+    expect(wide.passes).toBe(false)
+    expect(wide.note).toContain('past 20')
+    // Two small gaps: both count at the market, so no edge under our rules.
+    const small = rulesVerdict(parlayOf([leg({ id: 'x', rawP: 0.53, askC: 50 }), leg({ id: 'y', rawP: 0.53, askC: 50, gameCode: 'G3' })]))
+    expect(small.passes).toBe(false)
+    expect(small.note).toContain('counts at the market')
+    // Gaps in the band pass with the trusted chance.
+    const ok = rulesVerdict(parlayOf([leg({ id: 'm', rawP: 0.62, askC: 50 }), leg({ id: 'n', rawP: 0.62, askC: 50, gameCode: 'G4' })]))
+    expect(ok.passes).toBe(true)
+  })
+
+  it('checks a correlated combo\'s quote against what the legs moving together are worth', () => {
+    // Legs 1.22c one by one, worth 3.1c moving together: a 5c quote is fair.
+    // (Two prices to buy that sum over 100 read as YES at the first.)
+    expect(quotePrice(5, 96, 1.22, 'yes_bid').buyYesC).toBeNull()
+    expect(quotePrice(5, 96, 1.22, 'yes_bid', 3.1).buyYesC).toBe(5)
+    expect(quotePrice(20, 81, 1.22, 'yes_bid', 3.1).buyYesC).toBeNull()
+  })
+
+  it('leaves out far rungs, nested pairs and thin simulation counts', () => {
+    const row = (pa: number, pb: number, o: { lift?: number; simJoint?: number | null; nBoth?: number | null } = {}) => ({
+      key: 'k', type: 'P_p3', why: '', gameId: 'g', startsAt: null, lift: o.lift ?? 1.3,
+      legs: [{ ticker: 'A-B-C', label: 'a', askC: 40, ours: pa }, { ticker: 'A-B-D', label: 'b', askC: 40, ours: pb }],
+      simJoint: o.simJoint ?? null, nBoth: o.nBoth ?? null
+    })
+    expect(pairProblem(row(0.4, 0.5))).toBeNull()
+    expect(pairProblem(row(0.05, 0.5))).toContain('far rung')
+    // Five threes with fifteen points: the joint is the threes leg alone.
+    expect(pairProblem(row(0.25, 0.6, { simJoint: 0.25 }))).toContain('nested')
+    expect(pairProblem(row(0.4, 0.5, { nBoth: 30 }))).toContain('too few')
   })
 
   it('offers no leg outside 10 to 90c, without an edge, or after the start', () => {

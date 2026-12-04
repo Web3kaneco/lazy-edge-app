@@ -105,6 +105,20 @@ describe('the scan', () => {
     expect(scan.closest[0]!.costC).toBe(total.costC)
   })
 
+  it('stops reading Novig books for the scan once Novig says rate limit', async () => {
+    let novigReads = 0
+    const io: ArbIO = {
+      novigGames: async () => [game()],
+      novigProps: async () => [],
+      eventMarkets: async (e) => (e.startsWith('KXNBATOTAL-') ? [market('KXNBATOTAL-99FEB02AWYHOM-220', 0.47, 0.55)] : e.startsWith('KXNBAGAME-') ? [market('KXNBAGAME-99FEB02AWYHOM-HOM', 0.4, 0.41)] : []),
+      kalshiBook: async () => ({ ask: 0.4, askSize: 10 }),
+      novigBook: async () => { novigReads++; throw new Error('HTTP 429 from api.novig.com: {"code":"RATE_LIMIT_EXCEEDED"}') }
+    }
+    const scan = await scanArbs([{ sport: 'NBA', gameId: 'g1', code: '99FEB02AWYHOM' }], io)
+    expect(scan.rateLimited).toBe(true)
+    expect(novigReads).toBe(1)
+  })
+
   it('marks a pair the live book no longer shows as not confirmed', async () => {
     const io: ArbIO = {
       novigGames: async () => [game()],

@@ -60,6 +60,9 @@ export async function ruledSlips(o: {
   sizes?: number[]
   limit: number
   bookSlot?: () => Promise<void>
+  // The picker's Show filtered out: each leg on the feed's own chance, uncut.
+  // The bot never passes it.
+  raw?: boolean
 }): Promise<{ total: number; ruled: RuledSlip[]; skipped: SkippedSlip[] }> {
   const slips = nflSlips(o.body).filter((s) => !o.sizes || o.sizes.includes(s.legs.length))
   const skipped: SkippedSlip[] = []
@@ -97,7 +100,7 @@ export async function ruledSlips(o: {
       const q = await o.kalshi.quote(l.contract, l.side).catch(() => null)
       if (!q || q.ask === null) { stop = { slip: s, outcome: 'no_price', why: `${l.title} has no live ask on Kalshi`, legs }; break }
       l.askC = Math.round(q.ask * 100)
-      const c = ruleChance(l.ourP, l.askC, o.record)
+      const c = o.raw ? { p: l.ourP, gapPp: l.ourP * 100 - l.askC, notes: ["the feed's own chance, not cut by our rules"] } : ruleChance(l.ourP, l.askC, o.record)
       if ('refuse' in c) { stop = { slip: s, outcome: 'rules', why: `${l.title}: ${c.refuse}`, legs }; break }
       l.ourP = c.p
       l.edgePp = c.p * 100 - l.askC

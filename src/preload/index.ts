@@ -11,7 +11,7 @@ const CHANNELS = [
   'settings:account', 'settings:saveAccount',
   'bots:list', 'bots:new', 'bots:save', 'bots:delete', 'bots:draft', 'bots:paperTest', 'bots:paperStop', 'test:export', 'results:apply',
   'ledger:tickets', 'ledger:events', 'trades:open',
-  'combos:board', 'combos:addLeg', 'combos:price', 'combos:release', 'combos:buy',
+  'combos:board', 'combos:addLeg', 'combos:price', 'combos:release', 'combos:buy', 'combos:dismiss', 'combos:track',
   'accuracy:get', 'accuracy:run', 'clipboard:write',
   'play:check', 'report:context', 'report:email', 'report:save',
   'notices:get', 'notices:dismiss', 'notices:check', 'report:day',

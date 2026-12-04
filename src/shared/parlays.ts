@@ -60,6 +60,10 @@ export interface Parlay {
   name?: string
   // One of the few the picker recommends across every source (recommend()).
   recommended?: boolean
+  // Shown by Show filtered out on the feed's own chances: whether our rules
+  // would leave it out, and what they make of it.
+  outside?: boolean
+  rulesNote?: string
   legs: PickLeg[]
   chance: number
   chanceBy: 'lazy_edge' | 'multiplied'
@@ -133,6 +137,27 @@ export interface NbaComboRow {
   startsAt: number | null
   lift: number
   legs: { ticker: string; label: string; askC: number | null; ours: number }[]
+  // The simulation's own joint chance and how many runs both legs hit in,
+  // where the feed gives them.
+  simJoint: number | null
+  nBoth: number | null
+}
+
+// Which pairs to offer (the API team's note on the far rungs, 2026-12-03):
+// both legs between 20% and 80%, the range the pairs backtest graded (lines
+// near each player's usual night); not nested, where one leg all but
+// implies the other ("5+ threes" with "15+ points" is one bet, and its lift
+// is just one over the other leg); and at least 50 simulation runs with both
+// legs hit. The band is by each player's own chance, so a shooter's 5+ threes
+// can stay while a role player's goes.
+export const PAIR_RULES = { minLegP: 0.2, maxLegP: 0.8, nestedShare: 0.98, minBoth: 50 } as const
+export function pairProblem(r: NbaComboRow): string | null {
+  const ps = r.legs.map((l) => l.ours)
+  if (ps.some((p) => p < PAIR_RULES.minLegP || p > PAIR_RULES.maxLegP)) return 'a far rung, a leg outside 20% to 80%'
+  const joint = r.simJoint ?? r.lift * ps[0]! * ps[1]!
+  if (joint >= PAIR_RULES.nestedShare * Math.min(...ps)) return 'nested, one leg all but implies the other'
+  if (r.nBoth !== null && r.nBoth < PAIR_RULES.minBoth) return 'too few simulation runs with both legs'
+  return null
 }
 const cents = (v: unknown): number | null => { const x = num(v); return x === null ? null : x <= 1 ? Math.round(x * 10000) / 100 : x }
 export function nbaComboRows(body: unknown): NbaComboRow[] {
@@ -151,7 +176,8 @@ export function nbaComboRows(body: unknown): NbaComboRow[] {
     const tip = Date.parse(String(r?.tip ?? r?.tip_time ?? r?.start_time ?? r?.commence_time ?? ''))
     out.push({
       key: `nba-combo:${legs.map((l: { ticker: string }) => l.ticker).sort().join('+')}`, type: String(r?.type ?? ''), why: String(r?.why ?? r?.relation ?? ''),
-      gameId: String(r?.game_id ?? gameCodeOf(legs[0].ticker)), startsAt: Number.isFinite(tip) ? tip : null, lift, legs
+      gameId: String(r?.game_id ?? gameCodeOf(legs[0].ticker)), startsAt: Number.isFinite(tip) ? tip : null, lift, legs,
+      simJoint: num(r?.sim_joint), nBoth: num(r?.n_both)
     })
   }
   return out
@@ -213,6 +239,35 @@ export function honestLegs(legs: PickLeg[], record: RecordShift = () => null, tr
 }
 const pct = (p: number): string => `${Math.round(p * 1000) / 10}%`
 
+// Show filtered out (the owner, 2026-12-03: "a button to lower the edge to
+// see combos that are being filtered out"): legs on the feed's own chance,
+// uncut, any gap over the ask. Never recommended; each parlay says what our
+// rules make of it (rulesVerdict).
+export function rawLegs(legs: PickLeg[]): PickLeg[] {
+  return legs
+    .filter((l) => l.rawP * 100 > l.askC)
+    .map((l) => ({ ...l, ourP: l.rawP, honest: ["the feed's own chance, not cut by our rules"], edgePp: r2(l.rawP * 100 - l.askC) }))
+}
+
+// What our rules make of a parlay shown on the feed's own chances: left out,
+// and why, or our chance and edge once each leg is cut (the parlay's lift
+// kept for legs that move together).
+export function rulesVerdict(p: Parlay, record: RecordShift = () => null): { passes: boolean; note: string } {
+  const ps: number[] = []
+  const why: string[] = []
+  for (const l of p.legs) {
+    const c = ruleChance(l.rawP, l.askC, record)
+    if ('refuse' in c) return { passes: false, note: `Our rules leave this out: ${legTitle(l)} is ${(l.rawP * 100 - l.askC).toFixed(1)} points over its ${l.askC}c ask, past ${LEG_RULES.maxGapPp}, where our number has been wrong.` }
+    if (c.gapPp < LEG_RULES.minGapPp) why.push(`${legTitle(l)} is under ${LEG_RULES.minGapPp} points over, so it counts at the market`)
+    ps.push(c.p)
+  }
+  const chance = Math.min(ps.reduce((a, b) => a * b, 1) * p.lift, ...ps)
+  const price = p.estimateC / 100
+  const edge = r2((chance - price - fee(price)) * 100)
+  const passes = edge >= LEG_RULES.minEdgePp && (p.source === 'lazy_edge' || why.length === 0)
+  return { passes, note: `Our rules: ${pct(chance)} against the ${p.estimateC.toFixed(1)}c estimate, edge ${edge >= 0 ? '+' : ''}${edge.toFixed(1)}${why.length ? `. ${why.join('; ')}` : ''}.` }
+}
+
 // One NFL game board's prop rows (GET /v1/nfl/board/{game_id}) as legs: each
 // row is one Kalshi rung on one side, with our chance of that side and its ask.
 export function nflBoardLegs(game: { gameId: string; matchup: string; startsAt: number | null }, rows: unknown): PickLeg[] {
@@ -260,10 +315,10 @@ export function nbaPropLegs(body: unknown, now: number): PickLeg[] {
 
 // Legs worth a live book read: before the start, a sane price, and a raw gap
 // in the band the record trusts. Best raw gap first.
-export function candidateLegs(legs: PickLeg[], now: number): PickLeg[] {
+export function candidateLegs(legs: PickLeg[], now: number, all = false): PickLeg[] {
   return legs
     .filter((l) => (l.startsAt === null || l.startsAt > now) && l.askC >= LEG_RULES.minAskC && l.askC <= LEG_RULES.maxAskC)
-    .filter((l) => { const g = l.rawP * 100 - l.askC; return g >= LEG_RULES.minGapPp - 3 && g <= LEG_RULES.maxGapPp + 3 })
+    .filter((l) => { const g = l.rawP * 100 - l.askC; return all ? g > -3 : g >= LEG_RULES.minGapPp - 3 && g <= LEG_RULES.maxGapPp + 3 })
     .sort((a, b) => (b.rawP * 100 - b.askC) - (a.rawP * 100 - a.askC))
 }
 
@@ -387,11 +442,16 @@ export interface PickQuote {
 export type PickPriceResult = { ok: true; quote: PickQuote } | { ok: false; parlayId: string; why: string }
 export type PickBuyResult = { parlayId: string; ok: boolean; detail: string }
 
+export type PickerMode = 'rules' | 'all'
+
 export interface PickerBoard {
   sport: ParlaySport
+  mode?: PickerMode
   at: number
   parlays: Parlay[]
   // Legs that could be added, best first.
   legs: PickLeg[]
+  // How many more parlays Show more would add.
+  more?: number
   notes: string[]
 }

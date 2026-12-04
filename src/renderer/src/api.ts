@@ -14,7 +14,8 @@ import type { BotVerdict, PlayTags, Signal } from '@shared/signal'
 import type { Change } from '@shared/share'
 import type { Pattern } from '@shared/patterns'
 import type { OpenTrade } from '@shared/opentrades'
-import type { Parlay, ParlaySport, PickBuyResult, PickerBoard, PickPriceResult } from '@shared/parlays'
+import type { TrackScore } from '@shared/combotrack'
+import type { Parlay, ParlaySport, PickBuyResult, PickerBoard, PickerMode, PickPriceResult } from '@shared/parlays'
 import type { NovigReading } from '@shared/venues'
 import type { TrialView } from '@shared/trials'
 
@@ -100,7 +101,9 @@ export const api = {
   draft: (sentence: string, provider: ProviderId, bot?: BotSettings) => c<StrategyResult>('bots:draft', sentence, provider, bot),
   tickets: (days = 7) => c<Ticket[]>('ledger:tickets', days),
   openTrades: () => c<{ trades: OpenTrade[]; error: string | null }>('trades:open'),
-  comboBoard: (sport: ParlaySport, force = false) => c<PickerBoard>('combos:board', sport, force),
+  comboBoard: (sport: ParlaySport, force = false, mode: PickerMode = 'rules', limit = 12) => c<PickerBoard>('combos:board', sport, force, mode, limit),
+  comboDismiss: (id: string) => c<void>('combos:dismiss', id),
+  comboTrack: (days = 30) => c<TrackScore>('combos:track', days),
   comboAddLeg: (id: string) => c<Parlay | { error: string }>('combos:addLeg', id),
   comboPrice: (id: string, budgetUsd: number) => c<PickPriceResult>('combos:price', id, budgetUsd),
   comboRelease: (id: string) => c<void>('combos:release', id),

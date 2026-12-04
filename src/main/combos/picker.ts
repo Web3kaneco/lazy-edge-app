@@ -1,11 +1,14 @@
-// The combo picker in the main process (the owner, 2026-12-03): pregame player prop
+﻿// The combo picker in the main process (the owner, 2026-12-03): pregame player prop
 // parlays built from the API, priced on Kalshi by a real request for quote
 // when the trader asks, and bought live only on the trader's own Buy. Not a
 // bot: it never buys by itself, and every live guard a bot's combo passes,
 // this passes too (the kill switch, the terms, the open limit, the cash, one
 // waiting combo at a time, one contract until a fill confirms how quotes read).
 import { createHash } from 'node:crypto'
-import { acceptSideFor, bestQuote, comboRfqContracts, type QuoteReading } from '@shared/combos'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { app } from 'electron'
+import { acceptSideFor, bestQuote, comboRfqContracts, quotePrice, type QuoteReading } from '@shared/combos'
 import { tradingDay } from '@shared/day'
 import { calibrate, recordShift } from '@shared/honest'
 import {
@@ -15,9 +18,10 @@ import {
 import { lazyedge } from '../data/lazyedge'
 import { matchupOf, nflMarketMaps, type NflMarketMap } from '../data/normalize'
 import { kalshiGameCode } from '@shared/nflcombos'
-import { gameCodeOf, nbaComboRows, pairChance, recommend, ruleChance, type RecordShift } from '@shared/parlays'
+import { gameCodeOf, nbaComboRows, pairChance, pairProblem, rawLegs, recommend, ruleChance, rulesVerdict, type PickerMode, type RecordShift } from '@shared/parlays'
 import { keepSample } from '../store/samples'
 import { nflGameCodeFrom, ruledSlips } from './slips'
+import { ComboTrack } from './track'
 import { kalshiFee } from '../rules/fees'
 import { readComboPricing, type Supervisor } from '../bots/supervisor'
 import { isOpen, ledger, type Ticket } from '../store/ledger'
@@ -34,7 +38,9 @@ const BOARD_TTL_MS = 2 * 60_000
 const LIST = 12
 const LEGS_READ = 40
 const QUOTE_HOLD_MS = 45_000
-const QUOTE_WAIT_S = 8
+// Pregame, the trader can wait: makers get 20 seconds (8 was too short on
+// 2026-12-03).
+const QUOTE_WAIT_S = 20
 const RFQ_PER_HOUR = 30
 const MAX_CONTRACTS = 500
 
@@ -44,36 +50,84 @@ const openCost = (ts: Ticket[]): number => ts.filter((t) => isOpen(t) && t.statu
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
 export class ComboPicker {
-  private boards = new Map<ParlaySport, PickerBoard>()
+  private boards = new Map<string, PickerBoard>()
   private parlays = new Map<string, Parlay>()
   private held = new Map<string, Held>()
   private rfqTimes: number[] = []
-  private building = new Map<ParlaySport, Promise<PickerBoard>>()
+  private building = new Map<string, Promise<PickerBoard>>()
 
-  constructor(private readonly supervisor: Supervisor) {}
+  readonly track: ComboTrack
+  constructor(private readonly supervisor: Supervisor) {
+    this.track = new ComboTrack(() => this.kalshi)
+  }
 
   private get kalshi(): KalshiVenue { return this.supervisor.venues.kalshi as KalshiVenue }
 
-  // ── The board ────────────────────────────────────────────────────────
-  async board(sport: ParlaySport, force = false): Promise<PickerBoard> {
-    const kept = this.boards.get(sport)
-    if (!force && kept && Date.now() - kept.at < BOARD_TTL_MS) return kept
-    const running = this.building.get(sport)
-    if (running) return running
-    const p = this.build(sport).finally(() => this.building.delete(sport))
-    this.building.set(sport, p)
-    return p
+  // â”€â”€ The board â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // 'rules' is the list under our rules; 'all' is Show filtered out, the
+  // feed's own chances with what our rules make of each.
+  // `limit` is how many show: Show more raises it. Each build keeps every
+  // parlay it found, so Not for me and Show more fill from the same list
+  // without reading the feeds again.
+  async board(sport: ParlaySport, force = false, mode: PickerMode = 'rules', limit = LIST): Promise<PickerBoard> {
+    const key = `${sport}|${mode}`
+    const kept = this.boards.get(key)
+    if (!force && kept && Date.now() - kept.at < BOARD_TTL_MS) return this.view(key, limit)
+    const running = this.building.get(key)
+    if (running) { await running; return this.view(key, limit) }
+    const p = this.build(sport, mode).finally(() => this.building.delete(key))
+    this.building.set(key, p)
+    await p
+    return this.view(key, limit)
   }
 
-  private async build(sport: ParlaySport): Promise<PickerBoard> {
+  // The list as shown: every parlay found less the ones marked Not for me,
+  // recommended picks worked out again from what is left, the first `limit`.
+  private full = new Map<string, Parlay[]>()
+  private view(key: string, limit: number): PickerBoard {
+    const b = this.boards.get(key)!
+    const left = (this.full.get(key) ?? []).filter((p) => !this.isDismissed(p.id))
+    const ordered = b.mode === 'all' ? left : recommend(left)
+    const shown = ordered.slice(0, Math.max(1, limit))
+    // Every combo shown is recorded once a day, played or not.
+    this.track.record(shown, b.mode ?? 'rules')
+    return { ...b, parlays: shown, more: Math.max(0, ordered.length - limit) }
+  }
+
+  // â”€â”€ Not for me â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // The trader's own no to a combo (the owner, 2026-12-03: "mark a combo as
+  // something I don't want and take it out of the feed"), kept on disk for
+  // three days so a refresh does not bring it back.
+  private dismissed: Record<string, number> | null = null
+  private dismissFile = (): string => join(app.getPath('userData'), 'combo-dismissed.json')
+  private loadDismissed(): Record<string, number> {
+    if (this.dismissed) return this.dismissed
+    let d: Record<string, number> = {}
+    try { if (existsSync(this.dismissFile())) d = JSON.parse(readFileSync(this.dismissFile(), 'utf8')) } catch { d = {} }
+    const cutoff = Date.now() - 3 * 86_400_000
+    this.dismissed = Object.fromEntries(Object.entries(d).filter(([, at]) => typeof at === 'number' && at > cutoff))
+    return this.dismissed
+  }
+  private isDismissed(id: string): boolean { return id in this.loadDismissed() }
+  async dismiss(parlayId: string): Promise<void> {
+    // Kept for good, legs and all, so the trader can see how their cuts did.
+    const p = this.parlays.get(parlayId)
+    if (p && !this.isDismissed(parlayId)) this.track.pick(p, 'cut')
+    this.loadDismissed()[parlayId] = Date.now()
+    try { writeFileSync(this.dismissFile(), JSON.stringify(this.dismissed)) } catch { /* kept for this session */ }
+    await this.release(parlayId)
+  }
+
+  private async build(sport: ParlaySport, mode: PickerMode): Promise<PickerBoard> {
     const now = Date.now()
     const notes: string[] = []
+    const all = mode === 'all'
     const raw = sport === 'NFL' ? await this.nflLegs(now, notes) : nbaPropLegs(await lazyedge.nbaProps(), now)
     // Live asks for the best legs by the feed's own price: a leg is offered at
     // what it costs on Kalshi now, and one with no ask is left out. A leg the
     // feed priced just outside the trusted band may be inside it at the live
     // ask, so the band is read a little wide here.
-    const first = candidateLegs(raw, now).slice(0, LEGS_READ)
+    const first = candidateLegs(raw, now, all).slice(0, LEGS_READ)
     const legs: PickLeg[] = []
     let noBook = 0
     for (const l of first) {
@@ -85,17 +139,22 @@ export class ComboPicker {
     // Our rules, as the bots use them: the share of our gap the record says
     // comes true, then the trader's own record on props.
     const calib = calibrate(ledger.tickets(90))
-    const pool = usableLegs(honestLegs(legs, (side, rawP) => recordShift(calib, 'PROP', side, rawP)), now)
+    const pool = usableLegs(all ? rawLegs(legs) : honestLegs(legs, (side, rawP) => recordShift(calib, 'PROP', side, rawP)), now)
     // A parlay already bought, or waiting for its fill, is not offered again.
     const bought = this.boughtKeys()
-    let parlays = buildParlays(pool, LIST * 2).filter((p) => !bought.has(`combo:${p.id}`))
-    if (sport === 'NFL') parlays = await this.priceNfl(parlays, notes)
-    parlays = parlays.sort((a, b) => b.edgePp - a.edgePp).slice(0, LIST).map((p) => ({ ...p, source: 'built' as const }))
+    let parlays = buildParlays(pool, LIST * 4).filter((p) => !bought.has(`combo:${p.id}`))
+    // Same game NFL parlays each cost an API call to price; the best 24 only.
+    if (sport === 'NFL') parlays = await this.priceNfl(parlays.slice(0, LIST * 2), notes)
+    parlays = parlays.sort((a, b) => b.edgePp - a.edgePp).map((p) => ({ ...p, source: 'built' as const }))
     // The API's own slips and same game pairs, the ones the NFL slips bot
     // buys, under the same rules, listed first.
     const record: RecordShift = (side, rawP) => recordShift(calib, 'PROP', side, rawP)
-    const slips = sport === 'NFL' ? await this.slipParlays(now, record, bought, notes) : await this.nbaComboParlays(now, record, bought, notes)
-    parlays = recommend([...slips, ...parlays])
+    const slips = sport === 'NFL' ? await this.slipParlays(now, record, bought, notes, all) : await this.nbaComboParlays(now, record, bought, notes, all)
+    parlays = all
+      // Never recommended; each says what our rules make of it.
+      ? [...slips, ...parlays].map((p) => { const v = rulesVerdict(p, record); return { ...p, recommended: false, outside: !v.passes, rulesNote: v.note } }).sort((a, b) => b.edgePp - a.edgePp)
+      : [...slips, ...parlays]
+    if (all) notes.unshift('Showing what our rules filter out, on the feed\'s own chances, not cut. These are not recommendations; each says what our rules make of it.')
     // What happened to every prop, in one line, so an empty list says why.
     const gap = (l: PickLeg): number => l.rawP * 100 - l.askC
     const inBand = raw.filter((l) => gap(l) >= LEG_RULES.minGapPp && gap(l) <= LEG_RULES.maxGapPp).length
@@ -107,8 +166,9 @@ export class ComboPicker {
     if (raw.length && !parlays.length && !slips.length) notes.push(pool.length < 2 ? 'Not enough legs pass our rules for a parlay right now. Prices move toward the game; refresh later.' : 'No two of those legs fit together right now.')
     if (sport === 'NBA') notes.push('Built here: legs on different games. Same game pairs come from Lazy Edge\'s combos, priced with the lift the simulation measured.')
     for (const p of parlays) this.parlays.set(p.id, p)
-    const board: PickerBoard = { sport, at: now, parlays, legs: pool, notes }
-    this.boards.set(sport, board)
+    const board: PickerBoard = { sport, mode, at: now, parlays: [], legs: pool, notes }
+    this.boards.set(`${sport}|${mode}`, board)
+    this.full.set(`${sport}|${mode}`, parlays)
     return board
   }
 
@@ -122,20 +182,29 @@ export class ComboPicker {
   // Lazy Edge's NBA same game pairs (GET /v1/nba/combos) under our rules:
   // each leg's live ask read and its chance cut by ruleChance, then the
   // simulation's lift for the two moving together.
-  private async nbaComboParlays(now: number, record: RecordShift, bought: Set<string>, notes: string[]): Promise<Parlay[]> {
+  private async nbaComboParlays(now: number, record: RecordShift, bought: Set<string>, notes: string[], all = false): Promise<Parlay[]> {
+    // Show filtered out: the leg's own chance, uncut, any gap.
+    const cut = (ours: number, askC: number): ReturnType<typeof ruleChance> => (all ? { p: ours, gapPp: ours * 100 - askC, notes: ["the feed's own chance, not cut by our rules"] } : ruleChance(ours, askC, record))
     let body: unknown
     try { body = await lazyedge.nbaCombos() } catch (err) { notes.push(`Lazy Edge's NBA combos could not be read: ${(err as Error).message.slice(0, 120)}`); return [] }
     keepSample('nba-combos', body, now)
-    const rows = nbaComboRows(body).filter((r) => r.startsAt === null || r.startsAt > now)
     const out: Parlay[] = []
     const why = new Map<string, number>()
     const skip = (w: string): void => { why.set(w, (why.get(w) ?? 0) + 1) }
+    // Far rungs and nested pairs are left out before anything else, in both
+    // views: the backtest never graded them (PAIR_RULES).
+    const upcoming = nbaComboRows(body).filter((r) => r.startsAt === null || r.startsAt > now)
+    const rows = upcoming.filter((r) => {
+      const problem = pairProblem(r)
+      if (problem) skip(problem)
+      return !problem
+    })
     // Every rung is many pairs: rank them first on the feed's own asks under
     // our rules, then read live books for the best only, each ticker once.
     const est = (r: (typeof rows)[number]): number => {
       // No ask in the feed: unknown until the book is read.
       if (r.legs.some((l) => l.askC === null)) return 0
-      const ps = r.legs.map((l) => ruleChance(l.ours, l.askC!, record))
+      const ps = r.legs.map((l) => cut(l.ours, l.askC!))
       if (ps.some((c) => 'refuse' in c)) return -Infinity
       const [a, b] = ps as { p: number }[]
       const price = (r.legs[0]!.askC! / 100) * (r.legs[1]!.askC! / 100)
@@ -155,7 +224,7 @@ export class ComboPicker {
       for (const l of r.legs) {
         const askC = await askOf(l.ticker)
         if (askC === null) { skip('no Kalshi ask'); break }
-        const c = ruleChance(l.ours, askC, record)
+        const c = cut(l.ours, askC)
         if ('refuse' in c) { skip('a leg past our rules'); break }
         const code = gameCodeOf(l.ticker)
         legs.push({
@@ -170,18 +239,18 @@ export class ComboPicker {
       if (p.edgePp <= 0) { skip('no edge under our rules'); continue }
       if (!out.some((x) => x.id === p.id)) out.push(p)
     }
-    notes.push(`Lazy Edge's NBA pairs: ${rows.length} read, ${out.length} with an edge under our rules${why.size ? `; left out: ${[...why].map(([k, n]) => `${n} ${k}`).join(', ')}` : ''}.`)
-    return out.sort((a, b) => b.edgePp - a.edgePp).slice(0, LIST)
+    notes.push(`Lazy Edge's NBA pairs: ${upcoming.length} read, ${out.length} with an edge ${all ? 'on the feed\'s own chances' : 'under our rules'}${why.size ? `; left out: ${[...why].map(([k, n]) => `${n} ${k}`).join(', ')}` : ''}.`)
+    return out.sort((a, b) => b.edgePp - a.edgePp).slice(0, LIST * 3)
   }
 
   // The API's slips and pairs as parlays, under our rules (combos/slips.ts):
   // the same chance the NFL slips bot sees on the same slip.
   private nflMaps: Record<string, NflMarketMap> = {}
   private matchups = new Map<string, string>()
-  private async slipParlays(now: number, record: RecordShift, bought: Set<string>, notes: string[]): Promise<Parlay[]> {
+  private async slipParlays(now: number, record: RecordShift, bought: Set<string>, notes: string[], all = false): Promise<Parlay[]> {
     let body: unknown
     try { body = await lazyedge.nflSuggested() } catch (err) { notes.push(`Lazy Edge's slips could not be read: ${(err as Error).message.slice(0, 120)}`); return [] }
-    const { total, ruled, skipped } = await ruledSlips({ body, gameCode: (id) => nflGameCodeFrom(this.nflMaps, id, now), kalshi: this.kalshi, record, limit: 30, bookSlot: () => wait(60) })
+    const { total, ruled, skipped } = await ruledSlips({ body, gameCode: (id) => nflGameCodeFrom(this.nflMaps, id, now), kalshi: this.kalshi, record, limit: 30, bookSlot: () => wait(60), raw: all })
     const out: Parlay[] = []
     for (const r of ruled) {
       const legs: PickLeg[] = r.legs.map((l, i) => {
@@ -199,14 +268,14 @@ export class ComboPicker {
     const why = new Map<string, number>()
     for (const k of skipped) why.set(k.outcome, (why.get(k.outcome) ?? 0) + 1)
     const words: Record<string, string> = { unmapped: 'no Kalshi market', no_price: 'no Kalshi ask', rules: 'a leg past our rules', unpriced: 'not priced on our chances' }
-    notes.push(`Lazy Edge's slips and pairs: ${total} read, ${out.length} with an edge under our rules${why.size ? `; left out: ${[...why].map(([k, n]) => `${n} ${words[k] ?? k}`).join(', ')}` : ''}. The NFL slips bot sees the same chances.`)
-    return out.sort((a, b) => b.edgePp - a.edgePp).slice(0, LIST)
+    notes.push(`Lazy Edge's slips and pairs: ${total} read, ${out.length} with an edge ${all ? 'on the feed\'s own chances' : 'under our rules'}${why.size ? `; left out: ${[...why].map(([k, n]) => `${n} ${words[k] ?? k}`).join(', ')}` : ''}. The NFL slips bot sees the same chances.`)
+    return out.sort((a, b) => b.edgePp - a.edgePp).slice(0, LIST * 3)
   }
 
   // Takes a bought parlay off every list.
   private forget(parlayId: string): void {
     this.parlays.delete(parlayId)
-    for (const b of this.boards.values()) b.parlays = b.parlays.filter((p) => p.id !== parlayId)
+    for (const [k, list] of this.full) this.full.set(k, list.filter((p) => p.id !== parlayId))
   }
 
   // Every NFL game still to kick off, read from its board.
@@ -255,7 +324,10 @@ export class ComboPicker {
   async addLeg(parlayId: string): Promise<Parlay | { error: string }> {
     const p = this.parlays.get(parlayId)
     if (!p) return { error: 'That parlay is gone; refresh the list.' }
-    const board = await this.board(p.sport)
+    // A parlay from Show filtered out grows from that list, on the feed's own
+    // chances, and says again what our rules make of it.
+    const mode: PickerMode = p.rulesNote !== undefined ? 'all' : 'rules'
+    const board = await this.board(p.sport, false, mode)
     const l = nextLeg(p, board.legs)
     if (!l) return { error: 'No other leg fits this parlay.' }
     const legs = [...p.legs, l]
@@ -267,11 +339,16 @@ export class ComboPicker {
       if (c === null) return { error: `The API could not price ${legTitle(l)} with these legs.` }
       next = parlayOf(legs, c)
     }
+    if (mode === 'all') {
+      const calib = calibrate(ledger.tickets(90))
+      const v = rulesVerdict(next, (side, rawP) => recordShift(calib, 'PROP', side, rawP))
+      next = { ...next, recommended: false, outside: !v.passes, rulesNote: v.note }
+    }
     this.parlays.set(next.id, next)
     return next
   }
 
-  // ── A real price ─────────────────────────────────────────────────────
+  // â”€â”€ A real price â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   // Asks Kalshi's makers for a quote and holds the best one that adds up for
   // a short while, so Buy takes exactly the price shown.
   async price(parlayId: string, budgetUsd: number): Promise<PickPriceResult> {
@@ -298,11 +375,19 @@ export class ComboPicker {
       if (ask < 1) return fail(`Not one contract fits $${budgetUsd} at our ${(p.chance * 100).toFixed(1)}%.`)
       rfq = await this.kalshi.createRfq(market, { contracts: ask })
       let best: ReturnType<typeof bestQuote<{ id: string; yesBidC: number; noBidC: number; contracts: number }>> = null
+      let seen: { id: string; yesBidC: number; noBidC: number; contracts: number }[] = []
       for (let i = 0; i < QUOTE_WAIT_S && !best; i++) {
         await wait(1000)
-        best = bestQuote(await this.kalshi.rfqQuotes(rfq), p.legsPriceC, pricing.confirmed)
+        seen = await this.kalshi.rfqQuotes(rfq)
+        // Checked against what the legs moving together are worth, not the
+        // legs alone, or a fair quote on a correlated parlay reads as too high.
+        best = bestQuote(seen, p.legsPriceC, pricing.confirmed, p.estimateC)
       }
-      if (!best) return fail(`No maker answered with a price that adds up within ${QUOTE_WAIT_S}s. The legs cost ${p.legsPriceC}c one by one.`)
+      if (!best) {
+        if (!seen.length) return fail(`No maker answered within ${QUOTE_WAIT_S}s. Long shots and one contract requests often get no quote; try again closer to the game, or a likelier parlay.`)
+        const q = seen[0]!
+        return fail(`${seen.length} ${seen.length === 1 ? 'quote' : 'quotes'} came back but none adds up, so none is offered: ${quotePrice(q.yesBidC, q.noBidC, p.legsPriceC, pricing.confirmed, p.estimateC).why}.`)
+      }
       const priceC = best.price.buyYesC!
       const contracts = Math.floor(best.quote.contracts)
       const feeUsd = kalshiFee(priceC / 100, contracts)
@@ -333,12 +418,37 @@ export class ComboPicker {
     await this.kalshi.deleteRfq(h.rfq).catch(() => {})
   }
 
-  // ── Buy ──────────────────────────────────────────────────────────────
+  // What Buy would take, from the quotes held here and never from the page,
+  // for the confirmation the main process shows before any money moves.
+  // The snapshot is each parlay's quote id as shown: Buy takes only those
+  // exact quotes, so a price asked for again while a buy runs is never taken
+  // unconfirmed, and one that had expired is not bought at all.
+  heldSummary(parlayIds: string[]): { lines: string[]; totalUsd: number; snapshot: Record<string, string> } {
+    const lines: string[] = []
+    const snapshot: Record<string, string> = {}
+    let totalUsd = 0
+    for (const id of parlayIds) {
+      const h = this.held.get(id)
+      if (!h || Date.now() > h.quote.expiresAt) { lines.push('A parlay whose price has expired (it will not be bought)'); continue }
+      const cost = h.quote.costUsd + h.quote.feeUsd
+      totalUsd += cost
+      snapshot[id] = h.quoteId
+      lines.push(`${h.parlay.outside ? 'OUTSIDE OUR RULES: ' : ''}${h.parlay.legs.map(legTitle).join(' + ')}: ${h.quote.contracts} at ${h.quote.priceC}c, about $${cost.toFixed(2)}`)
+    }
+    return { lines, totalUsd, snapshot }
+  }
+
+  // â”€â”€ Buy â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   // Live money, on the trader's Buy only. Each parlay is bought in turn at
   // the quote held for it; one that fails says why and the rest go on.
-  async buy(parlayIds: string[], budgetUsd: number): Promise<PickBuyResult[]> {
+  async buy(parlayIds: string[], budgetUsd: number, confirmed: Record<string, string>): Promise<PickBuyResult[]> {
     const out: PickBuyResult[] = []
     for (const id of parlayIds) {
+      // Only the exact quote the trader confirmed.
+      if (!confirmed[id] || this.held.get(id)?.quoteId !== confirmed[id]) {
+        out.push({ parlayId: id, ok: false, detail: confirmed[id] ? 'The price changed after you confirmed; nothing was bought. Confirm the new price.' : 'The price had expired when you confirmed; nothing was bought.' })
+        continue
+      }
       const r = await this.buyOne(String(id), budgetUsd)
       if (r.ok) this.forget(r.parlayId)
       out.push(r)
@@ -407,9 +517,11 @@ export class ComboPicker {
       this.supervisor.emit('ticket', t)
       const detail = acceptError ? `Kalshi did not answer the accept (${acceptError}); its fills are watched while the engine runs.` : 'Accepted; no fill yet. Its fills are watched while the engine runs, for up to 30 minutes.'
       this.supervisor.log(PICKER_ID, PICKER_NAME, base.title, 'combo_waiting', detail)
+      if (!acceptError) this.track.pick(p, 'bought', quote.priceC)
       return { parlayId, ok: !acceptError, detail }
     }
     this.supervisor.recordComboFills({ ...base, comboAccept: accept }, rows)
+    this.track.pick(p, 'bought', quote.priceC)
     const n = rows.reduce((s, f) => s + f.contracts, 0)
     return { parlayId, ok: true, detail: `Bought ${n} at ${quote.priceC}c.` }
   }

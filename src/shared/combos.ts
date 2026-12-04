@@ -139,7 +139,12 @@ const MAX_MARKUP = 2.5
 // live fill must agree with this, and the price must sit at or above what the
 // legs cost bought one by one, within MAX_MARKUP of it. Anything else is
 // refused: a combo is never bought on a price that does not add up.
-export function quotePrice(yesBidC: number, noBidC: number, legsPriceC: number, confirmed: QuoteReading | null): QuotePrice {
+// `refC` is what the combo should cost for the upper check: the legs one by
+// one unless the legs move together, when it is that times the lift (the
+// combo picker's estimate, 2026-12-03). A correlated parlay is worth more
+// than its legs multiplied, and a maker's honest quote would read as "far
+// over" against the legs alone.
+export function quotePrice(yesBidC: number, noBidC: number, legsPriceC: number, confirmed: QuoteReading | null, refC: number = legsPriceC): QuotePrice {
   if (!(yesBidC > 0 && yesBidC < 100 && noBidC > 0 && noBidC < 100)) return { buyYesC: null, reading: null, why: `the quote is not a price: yes ${yesBidC}c, no ${noBidC}c` }
   const sum = yesBidC + noBidC
   // At or near 100 the numbers cannot say which way they read, so a reading
@@ -150,15 +155,16 @@ export function quotePrice(yesBidC: number, noBidC: number, legsPriceC: number, 
   }
   const buyYesC = reading === 'yes_bid' ? yesBidC : Math.round((100 - noBidC) * 100) / 100
   if (buyYesC < legsPriceC - 0.5) return { buyYesC: null, reading: null, why: `${buyYesC}c is under the ${legsPriceC}c the legs cost one by one, which does not look right` }
-  if (buyYesC > Math.max(legsPriceC * MAX_MARKUP, legsPriceC + 3)) return { buyYesC: null, reading: null, why: `${buyYesC}c is far over the ${legsPriceC}c the legs cost one by one` }
+  const ref = Math.max(legsPriceC, refC)
+  if (buyYesC > Math.max(ref * MAX_MARKUP, ref + 3)) return { buyYesC: null, reading: null, why: `${buyYesC}c is far over the ${ref}c ${ref > legsPriceC ? 'the legs moving together are worth' : 'the legs cost one by one'}` }
   return { buyYesC, reading, why: `${buyYesC}c against ${legsPriceC}c for the legs one by one${confirmed ? ', the confirmed reading' : ''}` }
 }
 
 // The best quote to buy YES from: the cheapest coherent one.
-export function bestQuote<Q extends { yesBidC: number; noBidC: number }>(quotes: Q[], legsPriceC: number, confirmed: QuoteReading | null): { quote: Q; price: QuotePrice } | null {
+export function bestQuote<Q extends { yesBidC: number; noBidC: number }>(quotes: Q[], legsPriceC: number, confirmed: QuoteReading | null, refC: number = legsPriceC): { quote: Q; price: QuotePrice } | null {
   let best: { quote: Q; price: QuotePrice } | null = null
   for (const q of quotes) {
-    const price = quotePrice(q.yesBidC, q.noBidC, legsPriceC, confirmed)
+    const price = quotePrice(q.yesBidC, q.noBidC, legsPriceC, confirmed, refC)
     if (price.buyYesC !== null && (!best || price.buyYesC < best.price.buyYesC!)) best = { quote: q, price }
   }
   return best

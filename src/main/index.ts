@@ -651,13 +651,23 @@ function registerIpc(): void {
   // goes out only from the trader's own Buy, after the terms.
   const sportOf = (s: unknown): 'NFL' | 'NBA' => (s === 'NBA' ? 'NBA' : 'NFL')
   const budgetOf = (v: unknown): number => Math.max(0, Math.min(Number(v) || 0, settingsStore.account().accountMaxOpenExposureUsd))
-  handle('combos:board', (sport: string, force?: boolean) => picker.board(sportOf(sport), Boolean(force)))
+  handle('combos:board', (sport: string, force?: boolean, mode?: string, limit?: number) => picker.board(sportOf(sport), Boolean(force), mode === 'all' ? 'all' : 'rules', Math.max(1, Math.min(Number(limit) || 12, 60))))
+  // Not for me: hides one combo for three days. Reads and writes nothing else.
+  handle('combos:dismiss', (id: string) => picker.dismiss(String(id)))
+  // Read only: how every combo shown did, graded from Kalshi's public results.
+  handle('combos:track', (days?: number) => picker.track.score(Math.max(1, Math.min(Number(days) || 30, 365))))
   handle('combos:addLeg', (id: string) => picker.addLeg(String(id)))
   handle('combos:price', (id: string, budgetUsd: number) => picker.price(String(id), budgetOf(budgetUsd)))
   handle('combos:release', (id: string) => picker.release(String(id)))
   handle('combos:buy', (ids: unknown, budgetUsd: number) => {
     terms.require()
-    return picker.buy((Array.isArray(ids) ? ids : []).map(String).slice(0, 12), budgetOf(budgetUsd))
+    const list = (Array.isArray(ids) ? ids : []).map(String).slice(0, 12)
+    // Real money, so the main process confirms it from its own held quotes,
+    // as every other live action here does; the page's panel is not enough.
+    const { lines, totalUsd, snapshot } = picker.heldSummary(list)
+    confirmNative(`Buy ${list.length} ${list.length === 1 ? 'combo' : 'combos'} with real money on Kalshi, about $${totalUsd.toFixed(2)}?`,
+      `${lines.map((l) => `• ${l}`).join('\n')}\n\nEach quote is taken exactly as shown. A combo is held until it settles.`, 'Buy')
+    return picker.buy(list, budgetOf(budgetUsd), snapshot)
   })
   handle('ledger:tickets',(days?: number) => ledger.tickets(Math.min(Number(days) || 7, 3650)))
   handle('accuracy:get', () => accuracy.state())

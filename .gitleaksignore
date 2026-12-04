@@ -1,0 +1,8 @@
+# Novig's published example key from its API docs, used only in the signing
+# tests; checked against Novig's docs on 2026-12-03. The lines now carry
+# gitleaks:allow; these are the commits from before that.
+168357af0b832b9edbd7bdaa197e643e253cb6e9:tests/novig-client.test.ts:private-key:22
+168357af0b832b9edbd7bdaa197e643e253cb6e9:tests/novig-sign.test.ts:private-key:8
+# The same lines in the public repo's 0.10.0-beta.13 commit.
+3b62895db98efbbb9b871aba5f1b91971f9e3fc5:tests/novig-client.test.ts:private-key:22
+3b62895db98efbbb9b871aba5f1b91971f9e3fc5:tests/novig-sign.test.ts:private-key:8
