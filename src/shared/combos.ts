@@ -1,6 +1,6 @@
 // Combos (2026-11-16): a bot ties two or more plays it would take on their
 // own into one Kalshi combo market and buys YES on it. Pure, so the engine
-// and the tests read the same rules. internal/combos.md has the background.
+// and the tests read the same rules.
 //
 // Legs come from different games only. Legs from one game move together (a
 // player going over and his team winning), so multiplying their chances
@@ -34,7 +34,7 @@ export interface ComboPick {
   // What the legs cost bought one by one: the market's own price of the combo.
   legsPriceC: number
   // Where the chance came from, so a ledger line says which model priced it.
-  source: 'legs_multiplied' | 'lazy_edge'
+  source: 'legs_multiplied' | 'lazy_edge' | 'mixed'
 }
 
 // The API's NBA tickets as combos to buy (agent guide, NBA tickets): each
@@ -44,7 +44,7 @@ export interface ComboPick {
 // longer changes, and only while none of its games has tipped. A pick without
 // a ticker or a price, or two picks on one game, makes the ticket unusable.
 //
-// From 25 November the API's tickets can carry player props. The owner chose
+// From 25 November the API's tickets can carry player props. It was decided
 // straight props only (24 November), and a prop leg and its own team's win
 // on one game slipped past the one game check, which compared whole market
 // names. A ticket with any pick that is not a game winner is skipped, and

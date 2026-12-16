@@ -61,3 +61,15 @@ describe('exits, 2026-11-16', () => {
     expect(opposes({ contract: 'KXNBAPTS-99JAN01AAABBB-AAAPLAYER1-25', side: 'yes' }, { contract: 'KXNBAPTS-99JAN01AAABBB-AAAPLAYER1-30', side: 'no' })).toBe(false)
   })
 })
+
+describe('a fair price settlement (2026-12-10, a player who never took the court)', () => {
+  it('reads Kalshi scalar results only, and pays each side its share', async () => {
+    const { fairSettlement, positionPnl } = await import('../src/shared/exits')
+    expect(fairSettlement({ status: 'finalized', result: 'scalar', settlement_value_dollars: '0.7400' })).toBe(0.74)
+    expect(fairSettlement({ status: 'finalized', result: 'yes', settlement_value_dollars: '1.0000' })).toBeNull()
+    expect(fairSettlement({ status: 'active', result: '' })).toBeNull()
+    // The maker's NO at 55.5c on 10.81 contracts, settled at 74c YES: 26c back.
+    expect(positionPnl({ filledContracts: 10.81, avgFillC: 55.5, feeUsd: 0.09, side: 'no' }, 0.74)).toBeCloseTo(10.81 * (0.26 - 0.555) - 0.09, 2)
+    expect(positionPnl({ filledContracts: 10, avgFillC: 40, feeUsd: 0, side: 'yes' }, 0.74)).toBeCloseTo(3.4, 2)
+  })
+})

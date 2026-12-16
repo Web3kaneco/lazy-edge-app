@@ -2,8 +2,12 @@
 // no trading decision; it renders state and sends intents.
 import { useEffect, useState } from 'react'
 import type { AccuracyEntry } from '@shared/accuracy'
+import type { AiSpend, AiUses } from '@shared/aicost'
 import type { DeskRec, DeskSnapshot } from '@shared/desk'
 import type { CashOutResult } from '@shared/exits'
+import type { OpenCombo } from '@shared/lockin'
+import type { MakerSettings, MakerState } from '@shared/maker'
+import type { SpeedSettings, SpeedState } from '@shared/speed'
 import type { Fix } from '@shared/fixes'
 import type { LockState } from '@shared/profitlock'
 import type { HeldBack } from '@shared/limits'
@@ -15,7 +19,10 @@ import type { Change } from '@shared/share'
 import type { Pattern } from '@shared/patterns'
 import type { OpenTrade } from '@shared/opentrades'
 import type { TrackScore } from '@shared/combotrack'
-import type { Parlay, ParlaySport, PickBuyResult, PickerBoard, PickerMode, PickPriceResult } from '@shared/parlays'
+import type { ComboRisk, Parlay, ParlaySport, PickBuyResult, PickerBoard, PickerMode, PickPriceResult } from '@shared/parlays'
+import type { TeamKind } from '@shared/teamcombos'
+// Player props, or team lines of one kind (shared/teamcombos.ts).
+export type ComboKind = 'props' | TeamKind
 import type { NovigReading } from '@shared/venues'
 import type { TrialView } from '@shared/trials'
 
@@ -82,6 +89,8 @@ export const api = {
   // Opens the bots' Novig subaccount; the app asks to confirm first.
   novigMakeTradingKey: () => c<{ keyId: string; balanceUsd: number | null }>('novig:makeTradingKey'),
   novigTransfer: (amountUsd: number, direction: 'fund' | 'defund') => c<{ status: string; detail: string }>('novig:transfer', amountUsd, direction),
+  novigOpenSite: () => c<void>('novig:openSite'),
+  novigResume: () => c<NovigReading>('novig:resume'),
   models: (p: ProviderId) => c<string[]>('ai:models', p),
   aiConfigured: () => c<Record<ProviderId, boolean>>('ai:configured'),
   account: () => c<AccountSettings>('settings:account'),
@@ -101,13 +110,28 @@ export const api = {
   draft: (sentence: string, provider: ProviderId, bot?: BotSettings) => c<StrategyResult>('bots:draft', sentence, provider, bot),
   tickets: (days = 7) => c<Ticket[]>('ledger:tickets', days),
   openTrades: () => c<{ trades: OpenTrade[]; error: string | null }>('trades:open'),
-  comboBoard: (sport: ParlaySport, force = false, mode: PickerMode = 'rules', limit = 12) => c<PickerBoard>('combos:board', sport, force, mode, limit),
+  kalshiRewards: () => c<import('@shared/venuerecord').RewardMonth[]>('kalshi:rewards'),
+  comboBoard: (sport: ParlaySport, force = false, mode: PickerMode = 'rules', limit = 12, kind: ComboKind = 'props', risk: ComboRisk = 'low') => c<PickerBoard>('combos:board', sport, force, mode, limit, kind, risk),
   comboDismiss: (id: string) => c<void>('combos:dismiss', id),
   comboTrack: (days = 30) => c<TrackScore>('combos:track', days),
-  comboAddLeg: (id: string) => c<Parlay | { error: string }>('combos:addLeg', id),
+  comboAddLeg: (id: string, risk: ComboRisk = 'low') => c<Parlay | { error: string }>('combos:addLeg', id, risk),
   comboPrice: (id: string, budgetUsd: number) => c<PickPriceResult>('combos:price', id, budgetUsd),
   comboRelease: (id: string) => c<void>('combos:release', id),
-  comboBuy: (ids: string[], budgetUsd: number) => c<PickBuyResult[]>('combos:buy', ids, budgetUsd),
+  openCombos: () => c<OpenCombo[]>('combos:open'),
+  makerState: () => c<MakerState>('maker:state'),
+  makerStart: () => c<MakerState>('maker:start'),
+  makerStop: () => c<MakerState>('maker:stop'),
+  makerSave: (s: MakerSettings) => c<MakerState>('maker:saveSettings', s),
+  speedState: (days = 7) => c<SpeedState>('speed:state', days),
+  speedLive: () => c<boolean>('speed:live'),
+  speedLaneOn: () => c<SpeedState>('speed:laneOn'),
+  speedLaneOff: () => c<SpeedState>('speed:laneOff'),
+  speedSave: (s: SpeedSettings) => c<SpeedState>('speed:save', s),
+  comboHedge: (contract: string) => c<{ ok: boolean; detail: string }>('combos:hedge', contract),
+  comboCashOutQuote: (contract: string) => c<{ ok: true; quote: { contract: string; contracts: number; priceC: number; usd: number; feeUsd: number; expiresAt: number } } | { ok: false; why: string }>('combos:cashOutQuote', contract),
+  comboCashOut: (contract: string) => c<{ ok: boolean; detail: string }>('combos:cashOut', contract),
+  comboCashOutRelease: (contract: string) => c<void>('combos:cashOutRelease', contract),
+  comboBuy: (ids: string[], budgetUsd: number, anyway: string[] = []) => c<PickBuyResult[]>('combos:buy', ids, budgetUsd, anyway),
   accuracy: () => c<AccuracyState>('accuracy:get'),
   runAccuracy: () => c<AccuracyState>('accuracy:run'),
   checkPlay: (id: string) => c<PlayReview>('play:check', id),
@@ -121,6 +145,7 @@ export const api = {
   desk: () => c<DeskState>('desk:get'),
   deskAsk: () => c<DeskState>('desk:ask'),
   deskAi: (on: boolean) => c<DeskState>('desk:ai', on),
+  deskUses: (next: Partial<AiUses>) => c<DeskState>('desk:uses', next),
   deskApply: (id: string) => c<DeskState>('desk:apply', id),
   deskDismiss: (id: string) => c<DeskState>('desk:dismiss', id),
   starters: () => c<Record<string, StarterStatus>>('starters:status'),
@@ -158,6 +183,8 @@ export interface WhyAnswer { headline: string; lines: string[]; text: string; by
 export interface DeskState {
   recs: DeskRec[]
   aiOn: boolean
+  uses: AiUses
+  spend: AiSpend
   provider: ProviderId | null
   lastRulesAt: number | null
   lastAiAt: number | null

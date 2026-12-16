@@ -1,4 +1,4 @@
-// The API's NFL slips as Kalshi combos (the owner, 2026-11-21: "the NFL combos
+// The API's NFL slips as Kalshi combos (2026-11-21: "the NFL combos
 // still work, we just have to map them; there are a lot more, so we need
 // limits and a ranking").
 //
@@ -31,13 +31,43 @@ export interface Slip { key: string; name: string; legs: SlipLeg[]; chance: numb
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
 
-function legOf(x: any): SlipLeg | null {
-  const side = String(x?.side ?? '').toUpperCase()
+// A pair's legs are overs unless they say otherwise, carry our chance as
+// `our_p_over` as well as `p_over`, and may leave the game to the pair's row.
+function legOf(x: any, row?: any): SlipLeg | null {
+  const side = String(x?.side ?? (row ? 'OVER' : '')).toUpperCase()
   const line = num(x?.line)
-  const pOver = num(x?.p_over)
+  const pOver = num(x?.p_over) ?? num(x?.our_p_over)
   const pSide = num(x?.p_side) ?? (pOver === null ? null : side === 'OVER' ? pOver : 1 - pOver)
-  if (!x?.player || !x?.stat || (side !== 'OVER' && side !== 'UNDER') || line === null || pSide === null || !(pSide > 0 && pSide < 1) || !x?.game_id) return null
-  return { player: String(x.player), stat: String(x.stat), side, line, gameId: String(x.game_id), pSide, team: x.team ? String(x.team) : null }
+  const gameId = x?.game_id ?? row?.game_id
+  if (!x?.player || !x?.stat || (side !== 'OVER' && side !== 'UNDER') || line === null || pSide === null || !(pSide > 0 && pSide < 1) || !gameId) return null
+  return { player: String(x.player), stat: String(x.stat), side, line, gameId: String(gameId), pSide, team: x.team ? String(x.team) : null }
+}
+
+// The feed's same game pairs whose legs move together (GET
+// /v1/nfl/parlay/suggested, `pairs`): both legs, our chance both hit priced
+// together (`joint`), the two multiplied (`product`), and the pair's kind.
+export interface NflPair { legs: SlipLeg[]; joint: number; product: number; lift: number; type: string; typeWords: string; gameId: string; kickoff: number | null }
+// The live feed wraps the list in a block of its own, `pairs: { status,
+// build, week, pairs: [...] }` (seen 2026-12-06); a bare list is read too.
+export function nflPairs(body: unknown): NflPair[] {
+  const b = body as any
+  const out: NflPair[] = []
+  const list = Array.isArray(b?.pairs) ? b.pairs : Array.isArray(b?.pairs?.pairs) ? b.pairs.pairs : []
+  for (const p of list) {
+    const raw = Array.isArray(p?.legs) ? p.legs : [p?.a ?? p?.leg1, p?.b ?? p?.leg2]
+    const legs = raw.map((x: any) => legOf(x, p))
+    const joint = num(p?.joint) ?? num(p?.our_prob)
+    const product = num(p?.product) ?? num(p?.independent_prob) ?? (legs.every(Boolean) ? (legs as SlipLeg[]).reduce((a, l) => a * l.pSide, 1) : null)
+    if (legs.length !== 2 || legs.some((l: SlipLeg | null) => !l) || joint === null || product === null || !(product > 0)) continue
+    const kick = Date.parse(String(p?.kickoff ?? ''))
+    const c = p?.correlation
+    out.push({
+      legs: legs as SlipLeg[], joint, product, lift: joint / product,
+      type: String(p?.type ?? c?.type ?? ''), typeWords: String(p?.type_words ?? c?.words ?? c?.type_words ?? ''),
+      gameId: (legs as SlipLeg[])[0]!.gameId, kickoff: Number.isFinite(kick) ? kick : null
+    })
+  }
+  return out
 }
 
 // The curated slips and, where the API sends them, its same-game pairs, each
@@ -47,14 +77,14 @@ export function nflSlips(body: unknown): Slip[] {
   const b = body as any
   const out: Slip[] = []
   for (const s of Array.isArray(b?.slips) ? b.slips : []) {
-    const legs = (Array.isArray(s?.legs) ? s.legs : []).map(legOf)
+    const legs = (Array.isArray(s?.legs) ? s.legs : []).map((x: any) => legOf(x))
     const chance = num(s?.quote?.our_prob) ?? num(s?.our_prob)
     if (legs.length < 2 || legs.some((l: SlipLeg | null) => !l) || chance === null) continue
     out.push({ key: `slip:${s.key ?? s.name}`, name: String(s.name ?? s.key ?? 'Slip'), legs: legs as SlipLeg[], chance })
   }
   for (const p of Array.isArray(b?.pairs) ? b.pairs : []) {
     const raw = Array.isArray(p?.legs) ? p.legs : [p?.a ?? p?.leg1, p?.b ?? p?.leg2]
-    const legs = raw.map(legOf)
+    const legs = raw.map((x: any) => legOf(x, p))
     const chance = num(p?.joint) ?? num(p?.our_prob)
     if (legs.length !== 2 || legs.some((l: SlipLeg | null) => !l) || chance === null) continue
     out.push({ key: `pair:${legs.map((l: SlipLeg) => `${l.player}|${l.stat}|${l.side}`).join('+')}`, name: `Same game pair: ${legs.map((l: SlipLeg) => l.player).join(' and ')}`, legs: legs as SlipLeg[], chance })

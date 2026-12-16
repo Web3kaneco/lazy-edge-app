@@ -4,27 +4,34 @@
 // open (decision 14).
 import { app } from 'electron'
 import { EventEmitter } from 'node:events'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { newestBoxAt, propAges, type PropAges } from '@shared/proprungs'
+import type { KalshiStream } from '../data/kalshiStream'
+import type { ContractSide } from '@shared/signal'
 import { join } from 'node:path'
 import { checkLock, dayPct, rollDay, type LockDay, type LockState } from '@shared/profitlock'
 import { acceptSideFor, apiTicketPicks, bestQuote, comboRfqContracts, fillMatches, fillPosition, pickCombo, type ComboLeg, type ComboPick, type QuoteReading } from '@shared/combos'
 import { createHash } from 'node:crypto'
 import { kalshiFee } from '../rules/fees'
 import { tradingDay } from '@shared/day'
-import { addExitFill, bidFromOtherAsk, exitFee, newExit, nothingHeld, paperExitFill, positionPnl, timeExitDue, withOrderTotals, type CashOutResult, type TicketExit } from '@shared/exits'
+import { addExitFill, bidFromOtherAsk, exitFee, followExitDue, newExit, nothingHeld, runExitDue, paperExitFill, positionPnl, timeExitDue, withOrderTotals, type CashOutResult, type TicketExit } from '@shared/exits'
 import { isLimitGate, type HeldBack, type LimitGate } from '@shared/limits'
 import { rulesOf } from '@shared/review'
 import type { AccountSettings, BotSettings, VenueId } from '@shared/schema'
 import { playTags, type BotVerdict, type Signal, type VenueQuote } from '@shared/signal'
-import { REAL_VENUES, type NovigReading, type RealVenue } from '@shared/venues'
+import { REAL_VENUES, usableVenues, type NovigReading, type RealVenue } from '@shared/venues'
 import { kalshiGameCode, kalshiRungs, nameKey, rankSlips, type KalshiRung, type Ranked } from '@shared/nflcombos'
+import { v2Read, v2Verdict } from '@shared/combov2'
+import { isMeasured, mainLines, mixedPicks } from '@shared/mixedcombos'
+import { nbaPropLegs, nflBoardLegs, type PickLeg } from '@shared/parlays'
+import { sideMid } from '@shared/marketfirst'
 import { calibrate, recordShift, withHonest, type Calibration } from '@shared/honest'
 import { nflGameCodeFrom, ruledSlips } from '../combos/slips'
 import { screen, type Candidate } from '../ai/agent'
 import { accuracy } from './accuracy'
 import { ai } from '../ai/registry'
 import { lazyedge, NotSignedInError, PlanInactiveError } from '../data/lazyedge'
-import { matchupOf, mlbEdges, nflBoardPhase, nflInfoToKalshi, nbaLiveEdges, nbaPicks, nbaProps, nbaRowProblem, nbaSpreadLadder, nflBoardRows, nflHotPlays, nflMarketMaps, type NflMarketMap, type Normalized } from '../data/normalize'
+import { matchupOf, mlbEdges, nflBoardPhase, nflInfoToKalshi, nbaLiveEdges, nbaRunSignals, nbaPicks, nbaProps, nbaRowProblem, nbaSpreadLadder, nflBoardRows, nflHotPlays, nflMarketMaps, type NflMarketMap, type Normalized } from '../data/normalize'
 import { evaluate, preGates, type GateContext, type TradeDecision, type VenueState } from '../rules/gates'
 import { kalshiTwin, type Position } from '../rules/stance'
 import { heldContract, isOpen, ledger, type Ticket } from '../store/ledger'
@@ -42,7 +49,7 @@ import { gameCodesFrom, scanArbs } from '../data/arbScan'
 import { logArbScan } from '../store/arbLog'
 import { openTrades, type OpenTrade, type VenuePosition } from '@shared/opentrades'
 import { fillNflMoneylines, mapNflHotLines, mapNflHotProps, nflLadderEvents, nflPropEvents } from '../data/nflkalshi'
-import { mapNbaProps, nbaGameCodes, nbaPropEvents } from '../data/nbakalshi'
+import { addEvenRungs, evenEvents, mapNbaProps, nbaGameCodes, nbaPropEvents } from '../data/nbakalshi'
 import { PaperVenue } from '../venues/paper'
 import { PolymarketVenue } from '../venues/polymarket'
 import type { Venue } from '../venues/types'
@@ -55,7 +62,30 @@ const NBA_LADDER_EVERY_MS = 30_000
 // quiet for ten after Novig refuses a read.
 const ARB_SCAN_EVERY_MS = 3 * 60_000
 const ARB_QUIET_MS = 10 * 60_000
+// In game props are refused on a box line over 30s old (shared/proprungs.ts).
+// On 2026-12-10 no in game prop traded all night, every one stale: the slate
+// was read only inside the bot cycle and cached 30s, so a slow cycle and the
+// cache together used up the limit. It is now read on its own timer, every 5s
+// while an NBA game is live (12 reads a minute), every 30s otherwise.
+// From 2026-12-12 every 3s while live (20 reads a minute).
+const PROPS_TICK_MS = 3_000
 const NBA_PROPS_EVERY_MS = 30_000
+function anyNbaLive(body: unknown): boolean {
+  return Array.isArray(body) && body.some((g: any) => g?.is_pregame === false && !g?.is_final)
+}
+// A bot that trades NBA props (alone or as combo legs) runs on each new box.
+const tradesNbaProps = (b: BotSettings): boolean => b.market.sports.includes('NBA') && (b.market.lanes.includes('PROP') || b.market.lanes.includes('COMBO')) && b.market.phase !== 'pregame'
+// A box kick never starts sooner than this after the last cycle began.
+const BOX_KICK_MIN_GAP_MS = 2_000
+// The Kalshi stream counts as live while a message came in this recently.
+const STREAM_QUIET_MS = 15_000
+// How far back a comeback run is counted.
+const RUN_WINDOW_MS = 180_000
+// The breath between a cycle that ran late and the next one.
+const OVERRUN_GAP_MS = 1_000
+// A switched off bot runs only as a Board preview, so once a minute at most:
+// 18 previews every 10s cycle slowed the live bots' reads (2026-12-10).
+const PREVIEW_RUN_EVERY_MS = 60_000
 // NFL slips priced each pass, the likeliest first (2026-11-21).
 const NFL_SLIPS_PRICED = 20
 // A feed only switched off bots read, for the Board's preview.
@@ -66,6 +96,8 @@ const LOCK_EVERY_MS = 30_000
 const PAPER_RFQ_PER_HOUR = 6
 const COMBO_QUOTE_WAIT_S = 5
 const LIVE_RFQ_PER_HOUR = 20
+
+interface CycleTiming { venuesMs: number; feedMs: number; botsMs: number; tailMs: number; bots: Record<string, number>; props: PropAges | null }
 
 // How a combo quote reads, once a live fill has confirmed it, and whether
 // live combos were switched off by a fill that did not match.
@@ -94,7 +126,7 @@ const REQUOTE_CONCURRENCY = 6
 const REQUOTE_SPACING_MS = 70
 // Gates that only restate a bot's own settings. The Board shows them live;
 // writing one ledger line per spread rung for them was 96% of the ledger.
-const SETTINGS_GATES = new Set(['sport_not_enabled', 'lane_not_enabled', 'phase_not_enabled', 'label_not_enabled', 'label_never_traded', 'not_measured', 'no_trigger', 'quarter_not_enabled', 'pick_only', 'not_our_pick', 'prop_not_top', 'prop_side_off', 'pregame_wait', 'start_unknown'])
+const SETTINGS_GATES = new Set(['sport_not_enabled', 'lane_not_enabled', 'phase_not_enabled', 'label_not_enabled', 'label_never_traded', 'not_measured', 'no_trigger', 'quarter_not_enabled', 'pick_only', 'not_our_pick', 'prop_not_top', 'prop_side_off', 'prop_line', 'pregame_wait', 'start_unknown'])
 // A bot is due a little early rather than a whole cycle late when the timer
 // and its Poll every line up.
 const POLL_SLACK_MS = 2000
@@ -137,9 +169,22 @@ const today = tradingDay
 const filledCost = (filled: number, avgFillC: number | null, limitPriceC: number): number => (filled * (avgFillC ?? limitPriceC)) / 100
 const openCost = (ts: Ticket[]): number => ts.filter((t) => isOpen(t) && t.status !== 'dry_run').reduce((s, t) => s + t.costUsd, 0)
 
+// A run exit carries the side held, its deficit when bought and the points
+// that sell it; any other exit is left as it is.
+function withRun(exit: TicketExit, bot: BotSettings, signal: Signal): TicketExit {
+  if (exit.mode !== 'run' || signal.team?.lead == null) return exit
+  return { ...exit, run: { home: signal.signalType === 'BUY_HOME', down: -signal.team.lead, within: bot.exit.runWithin, stop: bot.exit.runStop } }
+}
+
 export class Supervisor extends EventEmitter {
   private timer: NodeJS.Timeout | null = null
   private busy = false
+  // What the running cycle is doing, so one stuck on a call that never
+  // answers says where (2026-12-08: the bots went quiet at 6:56 PM while the
+  // maker kept going).
+  private cycleStartedAt = 0
+  private step = ''
+  private stuckNoted = false
   private lastBoardAt = 0
   private lastReconcileAt = 0
   private boardCache: Normalized = { signals: [], refused: [] }
@@ -147,7 +192,7 @@ export class Supervisor extends EventEmitter {
   // from nfl_market_map, its kickoff and its status.
   private nflMaps: Record<string, NflMarketMap> = {}
   private nbaLadders = new Map<string, { at: number; rungs: unknown }>()
-  private nbaPropsCache: { at: number; body: unknown } | null = null
+  private nbaPropsCache: { at: number; startedAt: number; body: unknown } | null = null
   // Feeds only switched off bots read, kept between their slower fetches.
   private previewFeeds = new Map<string, { at: number; n: Normalized }>()
   // Ticket id -> settlement passes spent waiting to read an exit's last fills.
@@ -217,7 +262,16 @@ export class Supervisor extends EventEmitter {
     const env = novigEnvironment()
     const configured = this.novig.configured()
     const r = configured && this.novigRead.env === env ? this.novigRead : { kind: null, balanceUsd: null, subaccounts: 0, error: null, at: null }
-    return { configured, environment: env, kind: r.kind, balanceUsd: r.balanceUsd, subaccounts: r.subaccounts, error: r.error, at: r.at }
+    const pause = (this.venues.novig as NovigVenue).paused()
+    return { configured, environment: env, kind: r.kind, balanceUsd: r.balanceUsd, subaccounts: r.subaccounts, error: r.error, at: r.at, pausedUntil: pause?.until ?? null, pauseWhy: pause?.why ?? null }
+  }
+
+  // From the Novig card, once the location check has been refreshed: the
+  // next live order may go to Novig again.
+  resumeNovig(): NovigReading {
+    ;(this.venues.novig as NovigVenue).resume()
+    this.log('novig', 'Novig', 'Novig', 'novig_resumed','Novig is back for live bots; the next order there checks the location again.')
+    return this.novigState()
   }
 
   // Reads Novig at most once a minute, or at once when asked (a key saved).
@@ -299,14 +353,19 @@ export class Supervisor extends EventEmitter {
   start(): void {
     if (this.timer) return
     this.state.running = true
+    // Live prices for the price check, if the speed lane has not opened it.
+    this.stream?.start()
     void this.cycle(true)
     this.timer = setInterval(() => void this.cycle(), this.cadenceMs())
+    this.propsTimer = setInterval(() => { this.readProps().catch(() => { /* counted; the cycle refuses props on an old slate */ }) }, PROPS_TICK_MS)
     this.emitState()
   }
 
   stop(): void {
     if (this.timer) clearInterval(this.timer)
     this.timer = null
+    if (this.propsTimer) clearInterval(this.propsTimer)
+    this.propsTimer = null
     this.state.running = false
     this.emitState()
   }
@@ -361,19 +420,33 @@ export class Supervisor extends EventEmitter {
   }
 
   // `force` runs every bot whether or not it is due, for a cycle the user asked for.
-  async cycle(force = false): Promise<void> {
-    if (this.busy) return
+  // `boxKick` is a cycle started by a new box score: the prop bots run whether
+  // or not they are due, other bots only when due, no previews, and the paper
+  // bids, exits and profit lock wait for the regular cycle.
+  async cycle(force = false, boxKick = false): Promise<void> {
+    if (this.busy) { if (boxKick) this.kickPending = true; else this.checkStuck(); return }
     this.busy = true
+    this.cycleStartedAt = Date.now()
+    this.stuckNoted = false
+    const timing: CycleTiming = { venuesMs: 0, feedMs: 0, botsMs: 0, tailMs: 0, bots: {}, props: null }
     try {
       const account = settingsStore.account()
-      const bots = settingsStore.bots().filter((b) => b.enabled)
+      // Real money bots first, prop bots first among them, so a slow paper bot
+      // never holds up a live order (12-11: two paper bots took 7s a cycle).
+      const rank = (b: BotSettings): number => (b.mode === 'live' ? 0 : 2) + (tradesNbaProps(b) ? 0 : 1)
+      const bots = settingsStore.bots().filter((b) => b.enabled).sort((a, b) => rank(a) - rank(b))
       // Balances first, so they show even when the data feed is down.
+      this.step = 'reading venue balances'
       const venueStates = await this.readVenues()
+      this.step = 'reading the LazyEdge guide'
       if (!this.guide) this.guide = await lazyedge.skill().catch(() => '')
 
       // Bots that are switched off still load their sports and are evaluated
       // as a preview, so the Board can show what they would take.
       const everyBot = settingsStore.bots()
+      this.step = 'reading the LazyEdge feed'
+      timing.venuesMs = Date.now() - this.cycleStartedAt
+      const feedStart = Date.now()
       const fed = await this.feed(everyBot)
       // The honest chance (shared/honest.ts) before any gate reads a play: the
       // comeback record and the user's own record only ever lower our chance.
@@ -396,7 +469,9 @@ export class Supervisor extends EventEmitter {
       const now = Date.now()
       const run = async (bot: BotSettings, preview: boolean): Promise<void> => {
         const key = preview ? `${bot.id}:preview` : bot.id
-        if (!force && now - (this.lastRun.get(key) ?? 0) < bot.pollS * 1000 - POLL_SLACK_MS) {
+        const every = preview ? Math.max(bot.pollS * 1000, PREVIEW_RUN_EVERY_MS) : bot.pollS * 1000
+        const kicked = boxKick && !preview && tradesNbaProps(bot)
+        if ((boxKick && preview) || (!force && !kicked && now - (this.lastRun.get(key) ?? 0) < every - POLL_SLACK_MS)) {
           for (const [k, list] of Object.entries(prev)) {
             const kept = list.filter((v) => v.botId === bot.id)
             if (kept.length) (this.verdicts[k] ??= []).push(...kept)
@@ -404,6 +479,8 @@ export class Supervisor extends EventEmitter {
           return
         }
         this.lastRun.set(key, now)
+        this.step = `${preview ? 'previewing' : 'running'} ${bot.name}`
+        const botStart = Date.now()
         // One bot's fault never stops the others or the exits below.
         try {
           await this.runBot(bot, account, feed.signals, venueStates, preview)
@@ -411,24 +488,36 @@ export class Supervisor extends EventEmitter {
           if (err instanceof NotSignedInError || err instanceof PlanInactiveError) throw err
           if (!preview) this.log(bot.id, bot.name, 'this cycle', 'bot_error', (err as Error).message.slice(0, 200))
         }
+        timing.bots[`${preview ? 'preview ' : ''}${bot.name}`] = Date.now() - botStart
       }
+      timing.feedMs = Date.now() - feedStart
+      // The prop numbers' age as the bots read them, not after they ran.
+      timing.props = propAges(feed.signals, Date.now())
       for (const bot of bots) await run(bot, false)
       for (const bot of everyBot.filter((b) => !b.enabled)) await run(bot, true)
+      timing.botsMs = Date.now() - feedStart - timing.feedMs
+      const tailStart = Date.now()
       // The board shows the live price wherever a bot read the book this cycle.
       // It is grouped by game on screen, so it carries the whole slate.
       this.state.board = feed.signals.slice(0, 3000).map((s) => this.requoted.get(s.key) ?? s)
       this.state.verdicts = this.verdicts
 
+      if (boxKick) { this.boxKicks++; timing.tailMs = 0; this.state.lastError = null; return }
       // Paper bids every cycle, so one fills the moment the ask comes down.
+      this.step = 'paper bids'
       await this.paperBids()
       // Exits every cycle, so a mark exit sells while the bid is still there.
+      this.step = 'exits'
       await this.manageExits()
+      this.step = 'the profit lock'
       await this.checkProfitLock()
       if (Date.now() - this.lastReconcileAt > RECONCILE_EVERY_MS) {
         this.lastReconcileAt = Date.now()
+        this.step = 'checking orders against the venues'
         await this.reconcile()
       }
       accuracy.maybeRun(this.venues.kalshi as KalshiVenue, () => ledger.tickets(30))
+      timing.tailMs = Date.now() - tailStart
       this.state.lastError = null
     } catch (err) {
       this.state.lastError = err instanceof NotSignedInError || err instanceof PlanInactiveError
@@ -436,8 +525,163 @@ export class Supervisor extends EventEmitter {
         : `Cycle failed: ${(err as Error).message}`
     } finally {
       this.state.lastCycleAt = Date.now()
+      this.noteCycle(timing, boxKick)
       this.busy = false
+      this.step = ''
       this.emitState()
+      // A box that landed while this cycle ran gets its own run now.
+      if (this.kickPending && this.timer) { this.kickPending = false; setImmediate(() => void this.cycle(false, true)) }
+      // A cycle that ran past the engine's pace starts the next one a second
+      // after it ends (2026-12-12): before, the timer's tick that fell inside
+      // it was dropped, and a 14s cycle on a 10s pace looked every 20s.
+      else if (!boxKick && this.timer && Date.now() - this.cycleStartedAt > this.cadenceMs()) setTimeout(() => { if (this.timer && !this.busy) void this.cycle() }, OVERRUN_GAP_MS)
+    }
+  }
+
+  // A new box score landed: run the prop bots now, or right after the cycle
+  // that is running. Only while the engine runs and a prop bot is on.
+  private kickPending = false
+  private boxKicks = 0
+  private boxSeen = new Map<string, number>()
+  private noteBoxes(body: unknown): void {
+    let landed = false
+    for (const [game, at] of newestBoxAt(body)) {
+      if (at > (this.boxSeen.get(game) ?? 0)) { if (this.boxSeen.has(game)) landed = true; this.boxSeen.set(game, at) }
+    }
+    if (!landed || !this.timer || !settingsStore.bots().some((b) => b.enabled && tradesNbaProps(b))) return
+    if (this.busy) { this.kickPending = true; return }
+    if (Date.now() - this.cycleStartedAt < BOX_KICK_MIN_GAP_MS) { this.kickPending = true; setTimeout(() => { if (this.kickPending && !this.busy && this.timer) { this.kickPending = false; void this.cycle(false, true) } }, BOX_KICK_MIN_GAP_MS); return }
+    void this.cycle(false, true)
+  }
+
+  // A cycle running over two minutes is stuck on a call that never answered:
+  // said on the Dashboard with where, and once in the ledger. It is not
+  // started again over the top, so no order is ever placed twice.
+  // The NBA props slate on its own timer (2026-12-11), so a slow cycle never
+  // ages the numbers a prop bot reads: every PROPS_TICK_MS while a game is
+  // live, every NBA_PROPS_EVERY_MS otherwise, and only while an enabled bot
+  // trades NBA props. The cycle reads whatever this last fetched.
+  // Each live NBA game's home lead over the last 10 minutes, from the edge
+  // feed (2026-12-12): how much of a deficit a team has cut lately, and the
+  // score the run exit reads.
+  private leads = new Map<string, { at: number; homeLead: number }[]>()
+  private noteLeads(body: unknown, now: number): void {
+    const day = tradingDay(now)
+    const lines: string[] = []
+    for (const r of Array.isArray(body) ? (body as any[]) : []) {
+      const h = Number(r?.home_score), a = Number(r?.away_score)
+      if (!r?.game_id || !Number.isFinite(h) || !Number.isFinite(a) || String(r.clock ?? '') === 'PRE') continue
+      const gid = String(r.game_id)
+      const list = this.leads.get(gid) ?? []
+      if (!list.length || list[list.length - 1]!.homeLead !== h - a || now - list[list.length - 1]!.at > 30_000) list.push({ at: now, homeLead: h - a })
+      while (list.length && now - list[0]!.at > 600_000) list.shift()
+      this.leads.set(gid, list)
+      // The comeback spots, for grading entries and exits over the nights.
+      if (r.comeback_cover_prob != null || (Number(r.period) >= 3 && Math.abs(h - a) >= 3)) {
+        lines.push(JSON.stringify({ at: now, gameId: gid, period: r.period ?? null, clock: r.clock ?? null, homeLead: h - a, mid: r.kalshi_implied ?? null, ourHome: r.our_prob ?? null, trailing: r.comeback_trailing_team ?? null, deficit: r.comeback_deficit ?? null, coverP: r.comeback_cover_prob ?? null, winP: r.comeback_win_prob ?? null, bucket: r.comeback_bucket ?? null, tier: r.comeback_tier ?? null, momentum: r.momentum_state ?? null, velocity: r.edge_velocity ?? null, homeTicker: r.kalshi_home_ticker ?? null, awayTicker: r.kalshi_away_ticker ?? null, runPtsHome: this.runPts(gid, true, now), runPtsAway: this.runPts(gid, false, now) }))
+      }
+    }
+    if (!lines.length) return
+    try {
+      const dir = join(app.getPath('userData'), 'runs')
+      mkdirSync(dir, { recursive: true })
+      appendFileSync(join(dir, `${day}.jsonl`), lines.join('\n') + '\n')
+    } catch { /* a record only */ }
+  }
+  // Points of its deficit a team cut in the last 3 minutes (negative when the
+  // gap grew); null without 2 minutes of score behind it.
+  private runPts(gameId: string, home: boolean, now: number): number | null {
+    const list = this.leads.get(gameId)
+    if (!list?.length) return null
+    const then = list.find((x) => now - x.at <= RUN_WINDOW_MS)
+    if (!then || now - then.at < 120_000) return null
+    const d = list[list.length - 1]!.homeLead - then.homeLead
+    return home ? d : -d
+  }
+
+  private propsTimer: NodeJS.Timeout | null = null
+  private propsInFlight: { startedAt: number; p: Promise<unknown> } | null = null
+  private propsReads = { n: 0, failed: 0, ms: 0 }
+  private async readProps(force = false): Promise<void> {
+    if (this.propsInFlight) { await this.propsInFlight.p; return }
+    const wanted = settingsStore.bots().some((b) => b.enabled && b.market.sports.includes('NBA') && (b.market.lanes.includes('PROP') || b.market.lanes.includes('COMBO')))
+    if (!wanted && !force) return
+    const now = Date.now()
+    const every = anyNbaLive(this.nbaPropsCache?.body) ? PROPS_TICK_MS : NBA_PROPS_EVERY_MS
+    if (!force && this.nbaPropsCache && now - this.nbaPropsCache.at < every - 500) return
+    await this.fetchProps(!force)
+  }
+
+  // The one reader of /v1/nba/props (2026-12-12). The engine and the speed
+  // lane each read it every 3s before, about 40 calls a minute for the same
+  // rows, and a score that woke the lane never reached the prop bots. Now a
+  // read in flight is shared, and every read checks for a new box score.
+  private fetchProps(noteBoxes = true): Promise<unknown> {
+    if (this.propsInFlight) return this.propsInFlight.p
+    const t0 = Date.now()
+    const p = (async () => {
+      try {
+        const body = await lazyedge.nbaProps()
+        this.nbaPropsCache = { at: Date.now(), startedAt: t0, body }
+        keepSample('nba-props', body, Date.now())
+        if (noteBoxes) this.noteBoxes(body)
+        return body
+      } catch (err) {
+        this.propsReads.failed++
+        if (!(err instanceof NotSignedInError || err instanceof PlanInactiveError)) keepSample('nba-props-error', { error: (err as Error).message }, Date.now())
+        throw err
+      } finally {
+        this.propsReads.n++
+        this.propsReads.ms += Date.now() - t0
+        this.propsInFlight = null
+      }
+    })()
+    this.propsInFlight = { startedAt: t0, p }
+    return p
+  }
+
+  // The props rows for the speed lane: the engine's last read if it is at most
+  // maxAgeMs old and began after notBefore (a score's time), else a read
+  // already on its way that began after it, else a new one.
+  async nbaPropsShared(maxAgeMs: number, notBefore = 0): Promise<unknown> {
+    const c = this.nbaPropsCache
+    if (c && Date.now() - c.at <= maxAgeMs && c.startedAt >= notBefore) return c.body
+    const f = this.propsInFlight
+    if (f && f.startedAt >= notBefore) return f.p
+    if (f) await f.p.catch(() => null)
+    return this.fetchProps()
+  }
+
+  // Where each cycle's time went, in speed/cycles-<day>.jsonl: every cycle
+  // slower than the engine's pace, and one a minute otherwise, with how old
+  // the in game prop numbers were (2026-12-11).
+  private lastCycleLogAt = 0
+  private noteCycle(t: CycleTiming, boxKick = false): void {
+    const now = Date.now()
+    const totalMs = now - this.cycleStartedAt
+    // Every box kick is written, so the night shows how old each box was when
+    // the prop bots read it.
+    if (!boxKick && totalMs <= this.cadenceMs() && now - this.lastCycleLogAt < 60_000) return
+    this.lastCycleLogAt = now
+    const slowest = Object.entries(t.bots).sort((a, b) => b[1] - a[1]).slice(0, 5)
+    try {
+      const dir = join(app.getPath('userData'), 'speed')
+      mkdirSync(dir, { recursive: true })
+      appendFileSync(join(dir, `cycles-${tradingDay(now)}.jsonl`), `${JSON.stringify({ at: now, boxKick, boxKicks: this.boxKicks, totalMs, cadenceMs: this.cadenceMs(), venuesMs: t.venuesMs, feedMs: t.feedMs, botsMs: t.botsMs, tailMs: t.tailMs, slowest, props: t.props, propsSlateAgeS: this.nbaPropsCache ? Math.round((now - this.nbaPropsCache.at) / 1000) : null, propsReads: { ...this.propsReads, avgMs: this.propsReads.n ? Math.round(this.propsReads.ms / this.propsReads.n) : null }, streamReads: this.streamReads, webReads: this.webReads, error: this.state.lastError })}\n`)
+    this.propsReads = { n: 0, failed: 0, ms: 0 }
+    this.streamReads = 0
+    this.webReads = 0
+    } catch { /* timing is a record only */ }
+  }
+
+  private checkStuck(): void {
+    const ms = Date.now() - this.cycleStartedAt
+    if (!this.cycleStartedAt || ms < 120_000) return
+    this.state.lastError = `The engine has been stuck for ${Math.round(ms / 60_000)} min at: ${this.step || 'starting a cycle'}. No bot can trade until it finishes; restarting the app clears it.`
+    this.emitState()
+    if (!this.stuckNoted) {
+      this.stuckNoted = true
+      ledger.append({ type: 'note', at: Date.now(), botId: null, text: `Engine stuck over 2 minutes at: ${this.step || 'starting a cycle'}` })
     }
   }
 
@@ -538,7 +782,9 @@ export class Supervisor extends EventEmitter {
       add({ signals: [], refused: await this.matchNflMoneylines(gameIds) })
       // The board is cached for five minutes, so whether its game has kicked
       // off is worked out again every cycle.
-      add({ refused: this.boardCache.refused, signals: nflInfoToKalshi(this.boardCache.signals, this.nflMaps).map((s) => ({ ...s, ...nflBoardPhase(this.nflMaps[s.gameId], now) })) })
+      const unmatched: { source: string; reason: string }[] = []
+      const matchedBoard = nflInfoToKalshi(this.boardCache.signals, this.nflMaps, unmatched).map((s) => ({ ...s, ...nflBoardPhase(this.nflMaps[s.gameId], now) }))
+      add({ refused: [...this.boardCache.refused, ...unmatched], signals: matchedBoard })
       const hot = nflHotPlays(live, now, this.nflMaps)
       // Live player props have no contract from the API; each is matched to
       // its Kalshi market here, the way the slips' legs are.
@@ -568,6 +814,14 @@ export class Supervisor extends EventEmitter {
         if (r?.game_id && Number.isFinite(tip)) this.nbaTips.set(String(r.game_id), tip)
       }
       add(nbaLiveEdges(live, now))
+      // Every game's score, for runs and the run exit, and the comeback spots
+      // in runs/<day>.jsonl for grading (2026-12-12).
+      this.noteLeads(live, now)
+      if (bots.some((b) => b.entry.run && b.market.sports.includes('NBA'))) {
+        const runs = nbaRunSignals(live, now)
+        for (const s of runs.signals) s.runPts = this.runPts(s.gameId, s.signalType === 'BUY_HOME', now)
+        add(runs)
+      }
       // A bot that buys our pick reads /v1/nba/picks. If that cannot be read,
       // the picks are built from the live feed's own rows instead, and the
       // reason shows as refused. A pick on a contract the edge feed already
@@ -606,14 +860,15 @@ export class Supervisor extends EventEmitter {
     // is several hundred rows, cached for 30s.
     const props = (b: BotSettings): boolean => b.market.sports.includes('NBA') && b.market.lanes.includes('PROP')
     if (sports.has('NBA') && bots.some(props)) await feedFor('NBA_PROP', bots.some((b) => b.enabled && props(b)), 'nba.props', async () => {
+      // The props timer keeps the slate fresh; the cycle reads it here itself
+      // only when the timer has not (just started, a switched off bot's
+      // preview, or reads failing).
       if (!this.nbaPropsCache || now - this.nbaPropsCache.at > NBA_PROPS_EVERY_MS) {
         try {
-          this.nbaPropsCache = { at: now, body: await lazyedge.nbaProps() }
-          keepSample('nba-props', this.nbaPropsCache.body, now)
+          await this.readProps(true)
         } catch (err) {
           if (err instanceof NotSignedInError || err instanceof PlanInactiveError) throw err
           out.refused.push({ source: 'nba.props', reason: (err as Error).message.slice(0, 80) })
-          keepSample('nba-props-error', { error: (err as Error).message }, now)
         }
       }
       if (this.nbaPropsCache) {
@@ -630,6 +885,18 @@ export class Supervisor extends EventEmitter {
           if (markets) rungs.set(event, kalshiRungs(event, open))
         }
         const matched = mapNbaProps(n, codes, rungs)
+        // Near even rungs, read only while an enabled bot buys them
+        // (shared/proprungs.ts): each off even prop's Kalshi ladder, its
+        // prices no older than 15 seconds.
+        let even: ReturnType<typeof addEvenRungs> | null = null
+        if (bots.some((b) => b.enabled && props(b) && b.market.propLine === 'even')) {
+          const ladders = new Map<string, readonly unknown[]>()
+          for (const event of evenEvents(n)) {
+            const markets = await (this.venues.kalshi as KalshiVenue).eventMarkets(event, 15_000)
+            if (markets) ladders.set(event, markets)
+          }
+          even = addEvenRungs(n, ladders)
+        }
         // Novig's price for the same prop, beside Kalshi's, once the bots have
         // a Novig trading key: the route buys wherever it is cheaper after fees.
         if (this.venues.novig.configured()) {
@@ -645,7 +912,7 @@ export class Supervisor extends EventEmitter {
         // (2026-11-27: a night of NBA games with no prop reaching any bot).
         const why: Record<string, number> = {}
         for (const r of n.refused) why[r.reason.replace(/^.* has no /, 'player has no ').replace(/line at [\d.]+/, 'line at that number')] = (why[r.reason.replace(/^.* has no /, 'player has no ').replace(/line at [\d.]+/, 'line at that number')] ?? 0) + 1
-        keepSample('nba-props-read', { signals: n.signals.length, matchedToKalshi: matched, games: codes.size, refused: why }, now)
+        keepSample('nba-props-read', { signals: n.signals.length, matchedToKalshi: matched, games: codes.size, refused: why, ...(even ? { nearEven: even } : {}) }, now)
         add(n)
       }
     })
@@ -679,12 +946,33 @@ export class Supervisor extends EventEmitter {
   // The board's price is when it was published, not when the book last
   // moved. Every candidate is requoted from the live book before the gates
   // run, and its edge is recomputed at the price that can actually be paid.
+  // Kalshi's live prices over its websocket (data/kalshiStream.ts): every NBA
+  // and NFL market, sent on each change, so a connected top is about a second
+  // fresh. Before 2026-12-12 every play's book was read again over the web,
+  // 70ms apart, and two paper bots spent 7s a cycle on it.
+  private stream: KalshiStream | null = null
+  private streamReads = 0
+  private webReads = 0
+  setStream(s: KalshiStream): void { this.stream = s }
+  private streamQuote(contract: string, side: ContractSide): { ask: number | null; askSize: number | null; bid: number | null } | null {
+    const s = this.stream
+    // Live only while messages are arriving: a quiet socket is not trusted.
+    if (!s || !s.connected() || s.lastMessageAt === null || Date.now() - s.lastMessageAt > STREAM_QUIET_MS) return null
+    const top = s.top(contract)
+    if (!top || (top.askC === null && top.bidC === null)) return null
+    if (side === 'yes') return { ask: top.askC === null ? null : top.askC / 100, askSize: top.askSize, bid: top.bidC === null ? null : top.bidC / 100 }
+    return { ask: top.bidC === null ? null : (100 - top.bidC) / 100, askSize: null, bid: top.askC === null ? null : (100 - top.askC) / 100 }
+  }
+
   private async requote(signal: Signal): Promise<Signal> {
     const quotes: VenueQuote[] = []
     for (const q of signal.quotes) {
+      const live = q.venue === 'kalshi' ? this.streamQuote(q.contract, q.side) : null
+      if (live) { this.streamReads++; quotes.push({ ...q, ask: live.ask, askSize: live.askSize, bid: live.bid, priceAgeS: 0, feeRate: null }); continue }
       try {
         const venue = this.venues[q.venue]
         await this.bookSlot()
+        this.webReads++
         const fresh = await venue.quote(q.contract, q.side)
         const feeRate = q.venue === 'polymarket' ? await (venue as PolymarketVenue).feeRate(q.contract) : fresh?.feeRate ?? null
         quotes.push(fresh ? { ...q, ask: fresh.ask, askSize: fresh.askSize, bid: fresh.bid ?? null, priceAgeS: fresh.priceAgeS, feeRate } : { ...q, priceAgeS: null })
@@ -754,15 +1042,20 @@ export class Supervisor extends EventEmitter {
     // A combos only bot that buys the API's own combos takes no single play,
     // so it reads none: its skips would only say why it did not buy what it
     // never buys (2026-11-21).
-    const apiCombosOnly = bot.combo.source === 'api' && bot.combo.only && bot.market.lanes.includes('COMBO')
+    const apiCombosOnly = bot.combo.source !== 'built' && bot.combo.only && bot.market.lanes.includes('COMBO')
     for (const raw of apiCombosOnly ? [] : signals) {
       if (!bot.market.sports.includes(raw.sport) || !bot.market.lanes.includes(raw.lane)) continue
       if (bot.market.phase !== 'both' && bot.market.phase !== raw.phase) continue
       // A pick signal is not a play for a bot that trades on the edge, any more
       // than another sport is.
+      // A comeback run play is only for a bot set to buy runs, and such a bot
+      // buys nothing else; neither is a missed play for the other.
+      if (Boolean(raw.runOnly) !== Boolean(bot.entry.run)) continue
       if (raw.pickOnly && bot.entry.basis !== 'pick') { if (!preview) missed.note(bot.id, raw, 'pick_only', 'our pick, for bots that buy our pick; this bot trades on the edge'); continue }
       if (!raw.quotes.length) { skip(raw, 'no_venue', 'no contract on this signal'); continue }
-      if (bot.guards.onePositionPerMarket && (openKeys.has(raw.key) || raw.quotes.some((q) => openKeys.has(q.contract)))) { verdict(raw, 'holding', null, 'already holds this market'); continue }
+      // A bot that may add (guards.add) sends a held market through the gates,
+      // so an add is weighed and every refused add is logged by its gate.
+      if (bot.guards.onePositionPerMarket && !bot.guards.add && (openKeys.has(raw.key) || raw.quotes.some((q) => openKeys.has(q.contract)))) { verdict(raw, 'holding', null, 'already holds this market'); continue }
       const pre = preGates(raw, asIf, account, this.context(bot, raw, mine, tickets, venues, openKeys, othersHoldLive))
       if (pre) { skip(raw, pre.gate, pre.detail); continue }
       survivors.push(raw)
@@ -786,6 +1079,9 @@ export class Supervisor extends EventEmitter {
       ctx.gameExposureUsd += pendingGameUsd.get(signal.gameId) ?? 0
       ctx.accountOpenExposureUsd += pendingLiveUsd
       ctx.gamePositions = [...ctx.gamePositions, ...pendingPositions.filter((p) => p.gameId === signal.gameId)]
+      // An add comes on a later look than the buy it adds to, never in the same
+      // one: a board row and a hot play on one ticker are not a stack.
+      ctx.addsToday = (ctx.addsToday ?? 0) + pendingPositions.filter((p) => p.gameId === signal.gameId).length
       const decision = evaluate(signal, asIf, account, ctx)
       if (decision.kind === 'skip') { skip(signal, decision.gate, decision.detail); continue }
       const what = `${decision.side.toUpperCase()} ${decision.contracts} @ ${decision.limitPriceC}c on ${decision.venue}, ev ${decision.evCents.toFixed(1)}c`
@@ -813,10 +1109,24 @@ export class Supervisor extends EventEmitter {
     }
 
     if (combos && !preview && bot.decider.kind === 'rules') {
-      if (bot.combo.source === 'api') {
-        if (bot.market.sports.includes('NBA')) await this.apiTickets(bot, account)
-        if (bot.market.sports.includes('NFL')) await this.apiNflSlips(bot, account)
-      } else await this.tryCombo(bot, account, legs, legSignals)
+      const run = async (): Promise<void> => {
+        if (bot.combo.source === 'api') {
+          if (bot.market.sports.includes('NBA')) await this.apiTickets(bot, account)
+          if (bot.market.sports.includes('NFL')) await this.apiNflSlips(bot, account)
+        } else if (bot.combo.source === 'mixed') await this.mixedCombos(bot, account)
+        else await this.tryCombo(bot, account, legs, legSignals)
+      }
+      // A combo waits up to 5s for makers to quote. A paper bot's wait runs
+      // beside the cycle (2026-12-12): on 12-11 NBA Prop Combos held every
+      // cycle 6.6s. One at a time a bot. Real money stays in the cycle, so its
+      // checks against the account's limits never race another order.
+      if (bot.mode === 'live') await run()
+      else if (!this.paperCombosBusy.has(bot.id)) {
+        this.paperCombosBusy.add(bot.id)
+        void run()
+          .catch((err) => this.log(bot.id, bot.name, 'Combos', 'combo_skipped', `combo check failed: ${(err as Error).message.slice(0, 160)}`))
+          .finally(() => this.paperCombosBusy.delete(bot.id))
+      }
     }
     if (bot.decider.kind !== 'agent' || !bot.decider.provider || !candidates.length) return
     const screened = await screen(ai(bot.decider.provider), bot, candidates, this.guide)
@@ -883,10 +1193,51 @@ export class Supervisor extends EventEmitter {
     return REAL_VENUES.filter((v) => this.venues[v].configured())
   }
 
+  // The account's own guards for a live order sent outside the bots (the
+  // speed lane, the combo maker), the same two the gates apply: the open limit
+  // and the day's settled drawdown. Null when the order may go.
+  accountBlock(costUsd: number): string | null {
+    const account = settingsStore.account()
+    const live = ledger.active(2).filter((t) => t.venue !== 'paper')
+    if (openCost(live) + costUsd > account.accountMaxOpenExposureUsd) return `it would pass the account's $${account.accountMaxOpenExposureUsd} open limit`
+    const day = today()
+    const pnl = live.filter((t) => today(t.createdAt) === day).reduce((s, t) => s + (t.pnlUsd ?? 0), 0)
+    if (pnl <= -account.accountDailyDrawdownUsd) return `the account's $${account.accountDailyDrawdownUsd} daily drawdown is reached`
+    return null
+  }
+
+  // What context() needs from a bot's tickets and from all tickets, worked out
+  // once per list rather than once per signal (2026-12-10: it ran for every
+  // signal of every bot, about 3,600 a cycle, filtering the tickets nine times
+  // and reading account.json each call). The lists are the ones runBot passes
+  // for the whole run, so the answers are the same as before.
+  private mineFacts = new WeakMap<Ticket[], { day: string; open: Ticket[]; todays: Ticket[]; pnl: number; trades: number; bySignal: Map<string, Ticket[]> }>()
+  private allFacts = new WeakMap<Ticket[], { day: string; liveOpen: number; novigOpen: number; livePnl: number }>()
+  private keyedCache: { at: number; v: RealVenue[] } | null = null
+  private keyedNow(): RealVenue[] {
+    if (!this.keyedCache || Date.now() - this.keyedCache.at > 2000) this.keyedCache = { at: Date.now(), v: this.keyed() }
+    return this.keyedCache.v
+  }
+
   private context(bot: BotSettings, signal: Signal, mine: Ticket[], all: Ticket[], venues: Partial<Record<VenueId, VenueState>>, openKeys: Set<string>, othersHoldLive?: ReadonlyMap<string, string>): GateContext {
     const day = today()
-    const todays = (ts: Ticket[]): Ticket[] => ts.filter((t) => today(t.createdAt) === day)
     const realised = (ts: Ticket[]): number => ts.reduce((s, t) => s + (t.pnlUsd ?? 0), 0)
+    let m = this.mineFacts.get(mine)
+    if (!m || m.day !== day) {
+      const todays = mine.filter((t) => today(t.createdAt) === day)
+      const bySignal = new Map<string, Ticket[]>()
+      for (const t of todays) bySignal.set(t.signalKey, [...(bySignal.get(t.signalKey) ?? []), t])
+      m = { day, open: mine.filter((t) => isOpen(t)), todays, pnl: realised(todays), trades: todays.filter((t) => t.status !== 'rejected' && !(t.status === 'cancelled' && t.filledContracts === 0)).length, bySignal }
+      this.mineFacts.set(mine, m)
+    }
+    let a = this.allFacts.get(all)
+    if (!a || a.day !== day) {
+      const live = all.filter((t) => t.venue !== 'paper')
+      a = { day, liveOpen: openCost(live), novigOpen: openCost(all.filter((t) => t.venue === 'novig')), livePnl: realised(live.filter((t) => today(t.createdAt) === day)) }
+      this.allFacts.set(all, a)
+    }
+    const onGame = (t: Ticket): boolean => t.gameId === signal.gameId || Boolean(t.legs?.some((l) => l.gameId === signal.gameId))
+    const sameSignal = m.bySignal.get(signal.key) ?? []
 
     // Drawdown is the settled result of the day's trades, after fees. It used
     // to take the worse of that and the drop in account value since the day's
@@ -898,30 +1249,33 @@ export class Supervisor extends EventEmitter {
     return {
       now: Date.now(),
       venues,
-      keyed: this.keyed(),
+      // A live bot leaves Novig out while its location check has run out.
+      keyed: usableVenues(this.keyedNow(), bot.mode, (this.venues.novig as NovigVenue).paused()?.until ?? null, Date.now()),
       openMarketKeys: openKeys,
       othersHoldLive,
       // A combo counts on every game it has a leg in, and its legs are
       // positions a single may not bet against.
-      gamePositions: mine.filter((t) => isOpen(t)).flatMap((t) => t.legs
+      gamePositions: m.open.flatMap((t) => t.legs
         ? t.legs.filter((l) => l.gameId === signal.gameId).map((l) => ({ contract: l.contract, side: l.side }))
         : t.gameId === signal.gameId ? [{ contract: heldContract(t), side: t.side }] : []),
-      gameExposureUsd: openCost(mine.filter((t) => t.gameId === signal.gameId || t.legs?.some((l) => l.gameId === signal.gameId))),
-      accountOpenExposureUsd: openCost(all.filter((t) => t.venue !== 'paper')),
-      novigOpenUsd: openCost(all.filter((t) => t.venue === 'novig')),
-      botDailyPnlUsd: realised(todays(mine)),
-      accountDailyPnlUsd: realised(todays(all.filter((t) => t.venue !== 'paper'))),
+      gameExposureUsd: openCost(mine.filter(onGame)),
+      accountOpenExposureUsd: a.liveOpen,
+      novigOpenUsd: a.novigOpen,
+      botDailyPnlUsd: m.pnl,
+      accountDailyPnlUsd: a.livePnl,
       // A paper order the book could not fill was never a trade.
-      botTradesToday: todays(mine).filter((t) => t.status !== 'rejected' && !(t.status === 'cancelled' && t.filledContracts === 0)).length,
+      botTradesToday: m.trades,
       // Only entries that held contracts: an order whose answer was lost keeps
       // its key, so Kalshi still refuses it as a duplicate.
-      entriesToday: todays(mine).filter((t) => t.signalKey === signal.key && t.filledContracts > 0).length,
-      gameEntriesToday: todays(mine).filter((t) => t.filledContracts > 0 && (t.gameId === signal.gameId || t.legs?.some((l) => l.gameId === signal.gameId))).length,
-      attemptsToday: todays(mine).filter((t) => t.signalKey === signal.key).length,
+      entriesToday: sameSignal.filter((t) => t.filledContracts > 0).length,
+      gameEntriesToday: m.todays.filter((t) => t.filledContracts > 0 && onGame(t)).length,
+      addsToday: m.todays.filter((t) => t.add && onGame(t) && t.status !== 'rejected' && !(t.status === 'cancelled' && t.filledContracts === 0)).length,
+      attemptsToday: sameSignal.length,
       // Orders Kalshi answered as cancelled with nothing filled. Each is known
       // to be over, so the next try needs its own id; a lost answer is not
       // counted and keeps its key (2026-11-21: 25 "order already exists").
-      cancelledToday: todays(mine).filter((t) => t.signalKey === signal.key && t.status === 'cancelled' && t.filledContracts === 0).length
+      cancelledToday: sameSignal.filter((t) => t.status === 'cancelled' && t.filledContracts === 0).length,
+      restedToday: sameSignal.filter((t) => t.restS != null).length
     }
   }
 
@@ -934,8 +1288,22 @@ export class Supervisor extends EventEmitter {
       const stop = account.killSwitch ? 'kill_switch' : !current?.enabled || current.mode !== 'live' ? 'bot_disabled' : !terms.status().accepted ? 'terms_not_accepted' : null
       if (stop) { this.skip(bot, signal, stop, 'changed while the cycle was running'); return }
     }
+    const novig = this.venues.novig as NovigVenue
+    const pausedBefore = novig.paused()
+    // A bid under an ask that passed: how many contracts it waits behind, read
+    // just before it is sent, so its fill odds can be measured (2026-12-12).
+    if (d.join && d.priceSource === 'kalshi') {
+      const ahead = await (this.venues.kalshi as KalshiVenue).queueAhead(d.contract, d.side, d.limitPriceC)
+      d = { ...d, audit: [...d.audit, ahead === null ? `queue at ${d.limitPriceC}c unread` : `queue ahead ${ahead} contracts at ${d.limitPriceC}c or better, ask ${d.join.askC}c`] }
+    }
     const res = await this.venues[d.venue].place(d)
     const now = Date.now()
+    const pausedNow = d.venue === 'novig' && !pausedBefore ? novig.paused() : null
+    if (pausedNow) {
+      const at = new Date(pausedNow.until).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+      this.log(bot.id, bot.name, signal.title, 'novig_paused', `Novig refused the order because its location check has run out (${pausedNow.why}). Live bots use Kalshi instead until ${at}, or until Novig is tried again from Home.`)
+      this.emit('novigPaused', pausedNow)
+    }
     const ticket: Ticket = {
       id: `${d.idempotencyKey}-${now.toString(36)}`,
       botId: bot.id, botName: bot.name, signalKey: signal.key, gameId: signal.gameId, title: signal.title,
@@ -953,10 +1321,11 @@ export class Supervisor extends EventEmitter {
       play: playTags(signal),
       rules: rulesOf(bot),
       ...(d.rest ? { restS: d.autoCancelS } : {}),
+      ...(d.add ? { add: true as const } : {}),
       // A book that never filled holds nothing to sell. Kalshi, and paper
       // priced off Kalshi, can sell; anything else holds to settlement.
       exit: bot.exit.mode !== 'hold' && res.ok && res.status !== 'cancelled' && res.status !== 'rejected' && d.priceSource === 'kalshi' && (d.venue === 'paper' || d.venue === 'kalshi')
-        ? newExit(bot.exit.mode, res.avgFillC ?? d.limitPriceC, bot.exit.targetC, { now, afterMin: bot.exit.afterMin, atQuarterEnd: bot.exit.atQuarterEnd, period: signal.clock?.period ?? null })
+        ? withRun(newExit(bot.exit.mode, res.avgFillC ?? d.limitPriceC, bot.exit.targetC, { now, afterMin: bot.exit.afterMin, atQuarterEnd: bot.exit.atQuarterEnd, period: signal.clock?.period ?? null }), bot, signal)
         : null
     }
     ledger.append({ type: 'ticket', ticket })
@@ -1007,8 +1376,11 @@ export class Supervisor extends EventEmitter {
         }
         if (t.filledContracts > 0 && t.avgFillC !== null) {
           const source = this.venues[t.venue === 'paper' ? t.priceSource : t.venue]
-          const result = source.settlement ? await source.settlement(t.contract, t.side) : null
-          if (result) {
+          // A fair price settlement is read only once yes or no is not there.
+          const yesNo = source.settlement ? await source.settlement(t.contract, t.side) : null
+          const result = yesNo ?? (source.settlementValue ? await source.settlementValue(t.contract) : null)
+          if (result !== null) {
+            if (typeof result === 'number') this.log(t.botId, t.botName, t.title, 'settled_fair', `Kalshi settled this at a fair price, ${Math.round(result * 1000) / 10}c a YES, not yes or no (a player who never took the court)`)
             let ex = t.exit ?? null
             if (ex && t.venue !== 'paper' && (ex.pending || (ex.status === 'resting' && ex.orderId))) {
               // A sell whose outcome is unknown is found first, by manageExits,
@@ -1062,10 +1434,28 @@ export class Supervisor extends EventEmitter {
       // A time exit waits for its minutes or its quarter's end, then sells at
       // the bid whatever the price; a sell already sent is always looked up.
       if (exit.mode === 'time' && !exit.pending && !timeExitDue(exit, Date.now(), this.clockOf(t))) continue
+      // A follow exit sells once our number for the side held falls to the
+      // market's, read from the newest feed row for the same play.
+      // A run exit sells at any bid once the team held is back within its
+      // points or has fallen its stop further behind; until then it sells
+      // only if the bid reaches its target, like a mark exit.
+      let sell = exit
+      if (exit.mode === 'run' && !exit.pending) {
+        const r = runExitDue(exit, this.leads.get(t.gameId)?.at(-1)?.homeLead)
+        if (r.due) {
+          sell = { ...exit, targetC: 1 }
+          this.log(t.botId, t.botName, t.title, 'exit_run', `${r.why}; selling at the bid`)
+        }
+      }
+      if (exit.mode === 'follow' && !exit.pending) {
+        const s = this.state.board.find((x) => x.key === t.signalKey)
+        if (!followExitDue(exit, s?.ourP, s?.marketP)) continue
+        this.log(t.botId, t.botName, t.title, 'exit_follow', `our ${Math.round((s!.ourP ?? 0) * 100)}% is at or under the market's ${Math.round((s!.marketP ?? 0) * 100)}c; selling at the bid`)
+      }
       try {
-        if (t.venue === 'paper') await this.paperExit(t, exit, held)
+        if (t.venue === 'paper') await this.paperExit(t, sell, held)
         // Under the kill switch only the read only lookup of a pending sell runs.
-        else if (t.venue === 'kalshi' && (!killed || exit.pending)) await this.kalshiExit(t, exit, held)
+        else if (t.venue === 'kalshi' && (!killed || exit.pending)) await this.kalshiExit(t, sell, held)
       } catch (err) {
         this.log(t.botId, t.botName, t.title, 'exit_failed', (err as Error).message.slice(0, 160))
       }
@@ -1077,13 +1467,13 @@ export class Supervisor extends EventEmitter {
   // One combo a cycle at most, from the plays this bot approved this cycle,
   // one leg per game. The quote is read by shared/combos.ts and refused when it
   // does not add up. Paper and dry run ask makers for a real quote and never
-  // accept it (the owner, 2026-11-16), so they are capped per hour, only asked for
+  // accept it (2026-11-16), so they are capped per hour, only asked for
   // a combo the bot would really take, and withdrawn the moment it is read.
   // A live combo accepts the quote, reads its fill from Kalshi and checks the
   // price against the reading: a match confirms the reading, a mismatch
   // switches live combos off until the user looks at it. Until the reading is
   // confirmed, a live combo is one contract.
-  // The API's own NBA tickets (the owner, 2026-11-21: "just want the combos the
+  // The API's own NBA tickets (2026-11-21: "just want the combos the
   // system has"): each night's tickets, our highest win chances built into
   // two, three and four legs, bought as Kalshi combos once they lock, 20
   // minutes before the night's first tip. Only money settings apply: the
@@ -1121,7 +1511,7 @@ export class Supervisor extends EventEmitter {
       }
     }
     const now = Date.now()
-    // Our rules (the owner, 2026-12-03: the bot and the combo picker on the same
+    // Our rules (2026-12-03: the bot and the combo picker on the same
     // rules): combos/slips.ts maps each slip, reads each leg's ask, cuts each
     // leg's chance as shared/parlays.ts ruleChance does, and has the API price
     // the slip again on those chances. The bot then buys at a quote under that
@@ -1161,6 +1551,61 @@ export class Supervisor extends EventEmitter {
   }
   private lastUnmappedLog: number | null = null
 
+  // NBA + NFL combos (shared/mixedcombos.ts, 2026-12-10): Lazy Edge's NBA
+  // rebounds, assists and points picks and NFL rushing yards picks at their
+  // main lines, each at Kalshi's mid, tied so every combo has both sports.
+  // Read every 5 minutes; each combo found then goes through tryCombo, which
+  // asks for a real quote and buys only at or under fair with the bot's
+  // minimum edge left after the fee.
+  private mixedRanAt = new Map<string, number>()
+  private async mixedCombos(bot: BotSettings, account: AccountSettings): Promise<void> {
+    const now = Date.now()
+    if (now - (this.mixedRanAt.get(bot.id) ?? 0) < 5 * 60_000) return
+    this.mixedRanAt.set(bot.id, now)
+    const kalshi = this.venues.kalshi as KalshiVenue
+    if (!kalshi.configured()) return
+    const day = today()
+    const mine = ledger.active(2).filter((t) => t.botId === bot.id && t.signalKey.startsWith('combo:') && today(t.createdAt) === day && t.filledContracts > 0)
+    const left = bot.combo.maxPerDay - mine.length
+    if (left <= 0) return
+    // A leg already in one of today's combos is not used again.
+    const usedLegs = new Set(mine.flatMap((t) => (t.legs ?? []).map((l) => l.contract)))
+    let nba: PickLeg[] = []
+    let nfl: PickLeg[] = []
+    try { nba = nbaPropLegs(await lazyedge.nbaProps(), now) } catch (err) { this.log(bot.id, bot.name, 'NBA + NFL combos', 'combo_skipped', `NBA props could not be read: ${(err as Error).message.slice(0, 120)}`) }
+    try {
+      const edges = await lazyedge.nflEdges()
+      const maps = nflMarketMaps(edges)
+      const games: any[] = Array.isArray(edges) ? edges : (edges as any)?.games ?? (edges as any)?.edges ?? []
+      for (const g of games) {
+        const id = String(g?.game_id ?? '')
+        const kick = maps[id]?.kickoff ? Date.parse(String(maps[id]!.kickoff)) : NaN
+        if (!id || !Number.isFinite(kick) || kick <= now) continue
+        try { nfl.push(...mainLines(nflBoardLegs({ gameId: id, matchup: matchupOf(g) ?? id, startsAt: kick }, (await lazyedge.nflBoard(id))?.rows).filter((l) => isMeasured(l.contract)))) } catch { /* one board */ }
+      }
+    } catch (err) { this.log(bot.id, bot.name, 'NBA + NFL combos', 'combo_skipped', `NFL boards could not be read: ${(err as Error).message.slice(0, 120)}`) }
+    nba = nba.filter((l) => isMeasured(l.contract) && !usedLegs.has(l.contract))
+    nfl = nfl.filter((l) => !usedLegs.has(l.contract))
+    if (!nba.length || !nfl.length) {
+      if (now - (this.mixedQuietLog.get(bot.id) ?? 0) > 30 * 60_000) { this.mixedQuietLog.set(bot.id, now); this.log(bot.id, bot.name, 'NBA + NFL combos', 'combo_skipped', `${nba.length} NBA and ${nfl.length} NFL measured legs before their games; a combo needs both`) }
+      return
+    }
+    const tickers = [...new Set([...nba, ...nfl].map((l) => l.contract))]
+    const books = new Map<string, { bidC: number; askC: number }>()
+    for (let i = 0; i < tickers.length; i += 100) {
+      await this.bookSlot()
+      for (const [t, b] of await kalshi.tops(tickers.slice(i, i + 100)).catch(() => new Map<string, { bidC: number; askC: number }>())) books.set(t, b)
+    }
+    const picks = mixedPicks(nba, nfl, books, bot.combo.legs, bot.entry.minEdgePp, left)
+    if (!picks.length && now - (this.mixedQuietLog.get(bot.id) ?? 0) > 30 * 60_000) {
+      this.mixedQuietLog.set(bot.id, now)
+      this.log(bot.id, bot.name, 'NBA + NFL combos', 'combo_skipped', `${nba.length} NBA and ${nfl.length} NFL measured legs, none tie into a ${bot.combo.legs} leg combo with ${bot.entry.minEdgePp} points left after the fee at fair`)
+    }
+    for (const p of picks) await this.tryCombo(bot, account, [], new Map(), p)
+  }
+  private mixedQuietLog = new Map<string, number>()
+  private paperCombosBusy = new Set<string>()
+
   private nflGameCode(gameId: string, now = Date.now()): string | null {
     return nflGameCodeFrom(this.nflMaps, gameId, now)
   }
@@ -1175,7 +1620,8 @@ export class Supervisor extends EventEmitter {
     if (!pick) return
     // The API's tickets are taken as the API built them: no edge minimum
     // beyond not paying more than our chance.
-    const minEdge = given ? 0 : bot.entry.minEdgePp
+    // The NBA + NFL combos keep the bot's own minimum.
+    const minEdge = given && given.source !== 'mixed' ? 0 : bot.entry.minEdgePp
     const key = `combo:${pick.legs.map((l) => `${l.contract}:${l.side}`).sort().join('+')}`
     if (mine.some((t) => t.signalKey === key && (isOpen(t) || today(t.createdAt) === day))) return
     // One position per combo across the app: a combo the combo picker or
@@ -1196,6 +1642,20 @@ export class Supervisor extends EventEmitter {
       return
     }
     if (!kalshi.configured()) return say('combo_skipped', 'combos need a Kalshi key, even on paper, to ask for a quote')
+    // Combo system v2 (shared/combov2.ts, 2026-12-09): fair is the legs'
+    // Kalshi mids multiplied (with the feed's measured link where the legs
+    // share a game), and the chance trusted is each leg's mid plus the edge
+    // Lazy Edge has shown on its stat, not the feed's own chance. A combo with
+    // no edge even at fair is not asked about; one quoted over fair is not taken.
+    const midsC = await Promise.all(pick.legs.map(async (l) => { await this.bookSlot(); const m = sideMid(await kalshi.quote(l.contract, l.side).catch(() => null)); return m ? Math.round(m.mid * 10000) / 100 : null }))
+    const sharesGame = new Set(pick.legs.map((l) => l.gameId)).size < pick.legs.length
+    const legsMultiplied = pick.legs.reduce((p, l) => p * l.ourP, 1)
+    const link = sharesGame && pick.source === 'lazy_edge' && legsMultiplied > 0 ? Math.max(1, pick.chance / legsMultiplied) : 1
+    const v2 = v2Read(pick.legs.map((l, i) => ({ contract: l.contract, side: l.side, midC: midsC[i] ?? null })), link)
+    if (v2.blocked || v2.edgeAtFairPp < minEdge) {
+      missed.combo(bot.id, key, pick, 'combo_skipped', v2.blocked ? `combo system v2 leaves it out: ${v2.blocked}` : `combo system v2: even at fair ${v2.fairC.toFixed(1)}c the honest chance ${v2.honestC.toFixed(1)}% leaves ${v2.edgeAtFairPp.toFixed(1)} points after the fee, under the ${minEdge} point minimum`)
+      return
+    }
 
     // A key is saved by now, so a live bot's combo is real money.
     const real = bot.mode === 'live'
@@ -1244,8 +1704,9 @@ export class Supervisor extends EventEmitter {
       if (!best) return say('combo_skipped', `no quote that adds up within ${COMBO_QUOTE_WAIT_S}s for legs worth ${pick.legsPriceC}c`)
       const priceC = best.price.buyYesC!
       const reading = best.price.reading!
-      const edge = pick.chance * 100 - priceC - kalshiFee(priceC / 100, 1) * 100
-      if (edge < minEdge) return say('combo_skipped', `quote ${priceC}c leaves ${edge.toFixed(1)}pp after fees against our ${(pick.chance * 100).toFixed(1)}%, under the ${minEdge}pp minimum`)
+      const verdict = v2Verdict(v2, priceC, minEdge)
+      const edge = verdict.edgePp
+      if (!verdict.ok) return say('combo_skipped', `combo system v2: ${verdict.why}`)
       const contracts = Math.floor(best.quote.contracts)
       // The maker sized the quote; it must still fit the budget at its price.
       // The first unconfirmed live combo is one contract, which may cost up to $1.
@@ -1264,7 +1725,7 @@ export class Supervisor extends EventEmitter {
         contracts, limitPriceC: Math.round(priceC), evCents: edge,
         costUsd: 0, status: 'filled', filledContracts: 0, avgFillC: null, feeUsd: 0, pnlUsd: null, venueOrderId: null,
         createdAt: now, updatedAt: now,
-        why: `${pick.legs.length} legs, our chance ${(pick.chance * 100).toFixed(1)}% by ${pick.source === 'lazy_edge' ? 'Lazy Edge' : 'the legs multiplied'}, legs ${pick.legsPriceC}c one by one`,
+        why: `${pick.legs.length} legs, our chance ${(pick.chance * 100).toFixed(1)}% by ${pick.source === 'lazy_edge' ? 'LazyEdge' : pick.source === 'mixed' ? "the legs' Kalshi mids plus LazyEdge's measured edge on each stat" : 'the legs multiplied'}, legs ${pick.legsPriceC}c one by one`,
         audit: [`quote ${best.price.why}`, `reading ${reading}${pricing.confirmed ? ' (confirmed)' : ' (not yet confirmed by a live fill)'}`, ...pick.legs.map((l) => `leg ${l.side.toUpperCase()} ${l.contract} at ${l.askC}c, ours ${(l.ourP * 100).toFixed(1)}%`)],
         error: null,
         // A combo backs no one team, so it carries no score or favorite.
@@ -1613,6 +2074,24 @@ export class Supervisor extends EventEmitter {
   }
 
   // Writes the exit; once everything held is sold, the ticket closes with its P&L.
+  // A combo sold back to a maker by hand (combos/open.ts): every open ticket on
+  // that combo market takes the sale as its exit, oldest first, so its P&L is
+  // the sale and not the settlement.
+  recordComboCashOut(contract: string, contracts: number, priceC: number, feeUsd: number): void {
+    let left = contracts
+    let fee = feeUsd
+    for (const t of ledger.active(30).filter((x) => x.contract === contract && isOpen(x) && x.venue === 'kalshi' && x.filledContracts > 0 && x.avgFillC !== null).sort((a, b) => a.createdAt - b.createdAt)) {
+      if (left <= 0) break
+      const exit: TicketExit = t.exit ?? { ...newExit('mark', t.avgFillC!, 0), status: 'waiting' }
+      const n = Math.min(left, t.filledContracts - exit.filledContracts)
+      if (n <= 0) continue
+      const share = Math.round(fee * (n / left) * 100) / 100
+      this.recordExit(t, { ...addExitFill(exit, { contracts: n, priceC, feeUsd: share }), pending: null, cashout: true }, `combo cashed out: sold ${n} @ ${priceC}c`)
+      left -= n
+      fee -= share
+    }
+  }
+
   private recordExit(t: Ticket, exit: TicketExit, detail: string): void {
     const allSold = exit.filledContracts >= t.filledContracts
     const done: TicketExit = allSold ? { ...exit, status: 'done', orderId: null } : exit

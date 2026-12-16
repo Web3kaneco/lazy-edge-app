@@ -13,7 +13,8 @@ import type { ContractSide } from '@shared/signal'
 import { HttpError, requestJson } from '../data/http'
 import type { TradeDecision, VenueState } from '../rules/gates'
 import { kalshiFee } from '../rules/fees'
-import { countFp } from '@shared/exits'
+import { countFp, fairSettlement } from '@shared/exits'
+import type { KalshiCredit } from '@shared/venuerecord'
 import { kalshiPositions, type VenuePosition } from '@shared/opentrades'
 import { eventMarketList } from '../data/nflkalshi'
 import { vault } from '../store/vault'
@@ -53,6 +54,19 @@ export function kalshiAsk(res: Record<string, any>, side: ContractSide): Quote {
   const bid = own ? Math.round(own[0] * 100) / 100 : null
   if (!opposite) return { ask: null, askSize: null, priceAgeS: 0, bid }
   return { ask: Math.round((1 - opposite[0]) * 100) / 100, askSize: opposite[1], priceAgeS: 0, bid }
+}
+
+// Contracts bid on our side at priceC cents or better, from an orderbook reply.
+export function kalshiQueue(res: Record<string, any>, side: ContractSide, priceC: number): number {
+  const book = res.orderbook_fp ?? res.orderbook ?? {}
+  const rows = side === 'yes' ? (book.yes_dollars ?? book.yes) : (book.no_dollars ?? book.no)
+  let n = 0
+  for (const r of Array.isArray(rows) ? rows : []) {
+    const p = Number(r[0])
+    const c = Math.round(p > 1 ? p : p * 100)
+    if (c >= priceC) n += Number(r[1]) || 0
+  }
+  return Math.round(n * 100) / 100
 }
 
 // The balance reply, in either shape: integer cents (`balance`,
@@ -181,6 +195,17 @@ export class KalshiVenue implements Venue {
     return Boolean(vault.get('kalshi.keyId') && vault.get('kalshi.privateKeyPem'))
   }
 
+  // Kalshi's live websocket, signed as its docs set out: the timestamp, GET
+  // and the websocket path (docs.kalshi.com/getting_started/quick_start_websockets).
+  wsConnection(): { urls: string[]; headers: Record<string, string> } {
+    const { keyId, key } = this.credentials()
+    const path = '/trade-api/ws/v2'
+    const urls = this.environment() === 'demo'
+      ? ['wss://external-api-ws.demo.kalshi.co/trade-api/ws/v2', 'wss://demo-api.kalshi.co/trade-api/ws/v2']
+      : ['wss://external-api-ws.kalshi.com/trade-api/ws/v2', 'wss://api.elections.kalshi.com/trade-api/ws/v2']
+    return { urls, headers: kalshiHeaders(key, keyId, 'GET', path, Date.now()) }
+  }
+
   private credentials(): { keyId: string; key: KeyObject } {
     const keyId = vault.get('kalshi.keyId')
     const pem = vault.get('kalshi.privateKeyPem')
@@ -206,6 +231,17 @@ export class KalshiVenue implements Venue {
   async quote(ticker: string, side: ContractSide): Promise<Quote | null> {
     const res = await requestJson<Record<string, any>>(`${this.host}${PREFIX}/markets/${encodeURIComponent(ticker)}/orderbook`)
     return kalshiAsk(res, side)
+  }
+
+  // Contracts already bid on our side at this price or better, the line a new
+  // bid at this price joins the back of. Null when the book cannot be read.
+  async queueAhead(ticker: string, side: ContractSide, priceC: number): Promise<number | null> {
+    try {
+      const res = await requestJson<Record<string, any>>(`${this.host}${PREFIX}/markets/${encodeURIComponent(ticker)}/orderbook`)
+      return kalshiQueue(res, side, priceC)
+    } catch {
+      return null
+    }
   }
 
   // The wait after a refusal for balance, in words, or null.
@@ -335,7 +371,7 @@ export class KalshiVenue implements Venue {
     // is already in our side's terms (a NO bought at 79c ties up 79c). It was
     // once worked out as the complement for NO, so a 79c under moved only 21c
     // a contract to the shard and Kalshi refused it for balance while the
-    // cash sat on shard 0 (the owner, 2026-11-21: "there was enough money in the 3rd").
+    // cash sat on shard 0 (2026-11-21: "there was enough money in the 3rd").
     const tieC = order.limitPriceC
     const shardProblem = await this.ensureShardFunded(await this.shardOf(order.contract), order.contracts * tieC * 1.05)
     if (shardProblem) return reject(`shard_funding_failed: ${shardProblem}`)
@@ -390,9 +426,54 @@ export class KalshiVenue implements Venue {
     }
   }
 
+  // Buys now at up to a price and no further, nothing left resting: the hedge
+  // on an open combo's last leg (combos/open.ts). Collateral is moved to the
+  // market's shard first, as for any buy.
+  async buyNow(order: { contract: string; side: ContractSide; contracts: number; priceC: number; clientOrderId: string }): Promise<PlaceResult> {
+    const shardProblem = await this.ensureShardFunded(await this.shardOf(order.contract), order.contracts * order.priceC * 1.05)
+    if (shardProblem) return { ok: false, venueOrderId: null, status: 'rejected', filledContracts: 0, avgFillC: null, feeUsd: 0, error: `shard_funding_failed: ${shardProblem}` }
+    const yesPriceC = order.side === 'yes' ? order.priceC : 100 - order.priceC
+    try {
+      const res = await this.authed<Record<string, any>>('POST', '/portfolio/events/orders', {
+        ticker: order.contract,
+        side: order.side === 'yes' ? 'bid' : 'ask',
+        count: countFp(order.contracts),
+        price: (yesPriceC / 100).toFixed(2),
+        time_in_force: 'immediate_or_cancel',
+        self_trade_prevention_type: 'taker_at_cross',
+        exchange_index: -1,
+        client_order_id: order.clientOrderId
+      })
+      this.balance = null
+      return { ok: true, ...kalshiPlaced(res, order.side, order.contracts), venueOrderId: String(res.order_id ?? '') || null, error: null }
+    } catch (err) {
+      return { ok: false, venueOrderId: null, status: 'rejected', filledContracts: 0, avgFillC: null, feeUsd: 0, error: (err as Error).message }
+    }
+  }
+
+  // One market's public record, as Kalshi sends it: status, result, and a
+  // combo's legs (mve_selected_legs).
+  // Up to 100 markets' best bid and ask in cents in one public read, for the
+  // request log's legs the live stream has no price for yet.
+  async tops(tickers: string[]): Promise<Map<string, { bidC: number; askC: number }>> {
+    const out = new Map<string, { bidC: number; askC: number }>()
+    if (!tickers.length) return out
+    const res = await requestJson<{ markets?: Record<string, unknown>[] }>(`${this.host}${PREFIX}/markets?limit=100&tickers=${tickers.slice(0, 100).map(encodeURIComponent).join(',')}`)
+    for (const m of res.markets ?? []) {
+      const bid = Number(m.yes_bid_dollars) * 100, ask = Number(m.yes_ask_dollars) * 100
+      if (Number.isFinite(bid) && Number.isFinite(ask) && ask > 0 && ask >= bid) out.set(String(m.ticker), { bidC: bid, askC: ask })
+    }
+    return out
+  }
+
+  async market(ticker: string): Promise<Record<string, unknown> | null> {
+    const res = await requestJson<{ market?: Record<string, unknown> }>(`${this.host}${PREFIX}/markets/${encodeURIComponent(ticker)}`).catch(() => null)
+    return res?.market ?? null
+  }
+
   // ── Combos ───────────────────────────────────────────────────────────
   // A combo is its own market, created from its legs, priced by request for
-  // quote. Every call here is Kalshi's documented API (internal/combos.md).
+  // quote. Every call here is Kalshi's documented API.
 
   // One event's markets, a public read, kept ten minutes: the NFL slip
   // mapping reads each game's prop ladders from here (2026-11-21). Null when
@@ -510,6 +591,59 @@ export class KalshiVenue implements Venue {
     await this.authed('PUT', `/communications/rfqs/${encodeURIComponent(rfqId)}/quotes/${encodeURIComponent(quoteId)}/accept`, { accepted_side: side })
   }
 
+  // ── Making combos (combos/maker.ts) ─────────────────────────────────
+  // Kalshi's documented maker side of requests for quote
+  // (docs.kalshi.com/getting_started/rfqs, api-reference/communications).
+
+  // This account's own communications id, to tell its own requests apart.
+  async commsId(): Promise<string> {
+    const res = await this.authed<{ communications_id?: string }>('GET', '/communications/id')
+    return String(res.communications_id ?? '')
+  }
+
+  // Every open request for quote, from every requester.
+  async openRfqs(): Promise<{ id: string; creatorId: string; market: string; contracts: number | null; targetUsd: number | null; createdAt: number; allowedMisses: number; legs: { contract: string; side: 'yes' | 'no' }[] }[]> {
+    const res = await this.authed<{ rfqs?: Record<string, any>[] }>('GET', '/communications/rfqs', undefined, '?status=open&limit=100')
+    return (res.rfqs ?? []).map((r) => ({
+      id: String(r.id ?? ''), creatorId: String(r.creator_id ?? ''), market: String(r.market_ticker ?? ''),
+      contracts: Number.isFinite(Number(r.contracts_fp)) && Number(r.contracts_fp) > 0 ? Number(r.contracts_fp) : null,
+      targetUsd: Number.isFinite(Number(r.target_cost_dollars)) && Number(r.target_cost_dollars) > 0 ? Number(r.target_cost_dollars) : null,
+      createdAt: Date.parse(String(r.created_ts ?? '')) || 0,
+      allowedMisses: Number(r.allowed_leg_misses ?? 0) || 0,
+      legs: (Array.isArray(r.mve_selected_legs) ? r.mve_selected_legs : []).flatMap((l: any) => {
+        const side = String(l?.side ?? '').toLowerCase()
+        return l?.market_ticker && (side === 'yes' || side === 'no') ? [{ contract: String(l.market_ticker), side: side as 'yes' | 'no' }] : []
+      })
+    })).filter((r) => r.id && r.market)
+  }
+
+  // A two sided quote on someone's request: what we pay for YES and for NO,
+  // as dollar strings. It covers the whole request.
+  async createQuote(rfqId: string, yesBid: string, noBid: string): Promise<string> {
+    const res = await this.authed<{ id?: string }>('POST', '/communications/quotes', { rfq_id: rfqId, yes_bid: yesBid, no_bid: noBid, rest_remainder: false })
+    if (!res.id) throw new Error('Kalshi returned no quote id')
+    return String(res.id)
+  }
+
+  // Our own quotes as maker in one state (open, accepted, confirmed, executed, cancelled).
+  async myQuotes(status: 'open' | 'accepted' | 'confirmed' | 'executed'): Promise<{ id: string; rfqId: string; market: string; status: string; acceptedSide: 'yes' | 'no' | null; yesBidC: number; noBidC: number; contracts: number }[]> {
+    const res = await this.authed<{ quotes?: Record<string, any>[] }>('GET', '/communications/quotes', undefined, `?user_filter=self&status=${status}&limit=100`)
+    return (res.quotes ?? []).map((q) => ({
+      id: String(q.id ?? ''), rfqId: String(q.rfq_id ?? ''), market: String(q.market_ticker ?? ''), status: String(q.status ?? ''),
+      acceptedSide: q.accepted_side === 'yes' || q.accepted_side === 'no' ? q.accepted_side : null,
+      yesBidC: Math.round(Number(q.yes_bid_dollars) * 10000) / 100, noBidC: Math.round(Number(q.no_bid_dollars) * 10000) / 100,
+      contracts: Number(q.contracts_fp ?? 0)
+    })).filter((q) => q.id && q.rfqId)
+  }
+
+  async confirmQuote(rfqId: string, quoteId: string): Promise<void> {
+    await this.authed('PUT', `/communications/rfqs/${encodeURIComponent(rfqId)}/quotes/${encodeURIComponent(quoteId)}/confirm`, {})
+  }
+
+  async deleteQuote(rfqId: string, quoteId: string): Promise<void> {
+    await this.authed('DELETE', `/communications/rfqs/${encodeURIComponent(rfqId)}/quotes/${encodeURIComponent(quoteId)}`)
+  }
+
   async deleteRfq(rfqId: string): Promise<void> {
     await this.authed('DELETE', `/communications/rfqs/${encodeURIComponent(rfqId)}`)
   }
@@ -603,6 +737,48 @@ export class KalshiVenue implements Venue {
     } catch {
       return null
     }
+  }
+
+  // Credits Kalshi paid the account, newest first: market maker payouts
+  // such as "Combo Prop Liquidity Nov 2026" (2026-12-11), so the rewards can be
+  // set against the combo volume that earned them.
+  async credits(): Promise<KalshiCredit[]> {
+    const out: KalshiCredit[] = []
+    let cursor = ''
+    for (let page = 0; page < 5; page++) {
+      const res = await this.authed<{ credits?: Record<string, unknown>[]; cursor?: string }>('GET', '/portfolio/credit_history', undefined, `?limit=200${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`)
+      for (const c of res.credits ?? []) {
+        const amountUsd = Number(c.amount_dollars)
+        const at = Date.parse(String(c.created_time ?? ''))
+        if (Number.isFinite(amountUsd) && Number.isFinite(at)) out.push({ id: String(c.credit_id ?? ''), type: String(c.type ?? ''), status: String(c.status ?? ''), reason: String(c.reason ?? ''), amountUsd, at })
+      }
+      cursor = String(res.cursor ?? '')
+      if (!cursor) break
+    }
+    return out
+  }
+
+  // A fair price settlement: Kalshi marks the result `scalar` and publishes
+  // what one YES paid (a prop whose player never took the court, and every
+  // combo holding that leg). Yes and no settlements are left to settlement().
+  async settlementValue(ticker: string): Promise<number | null> {
+    try {
+      const res = await requestJson<{ market?: Record<string, unknown> }>(`${this.host}${PREFIX}/markets/${encodeURIComponent(ticker)}`)
+      return fairSettlement(res.market)
+    } catch {
+      return null
+    }
+  }
+
+  // Every public trade on one market since a time, with when it printed and
+  // which side the taker bought, for checking a maker quote that was not taken.
+  async tradesSince(ticker: string, sinceMs: number): Promise<{ yesC: number; count: number; at: number; takerSide: 'yes' | 'no' | null }[]> {
+    const res = await requestJson<{ trades?: Record<string, any>[] }>(`${this.host}${PREFIX}/markets/trades?ticker=${encodeURIComponent(ticker)}&min_ts=${Math.floor(sinceMs / 1000)}&limit=100`)
+    return (res.trades ?? []).flatMap((t) => {
+      const yesC = t.yes_price_dollars !== undefined ? Math.round(Number(t.yes_price_dollars) * 10000) / 100 : Number(t.yes_price)
+      const at = Date.parse(String(t.created_time ?? ''))
+      return Number.isFinite(yesC) && Number.isFinite(at) ? [{ yesC, count: Number(t.count_fp ?? t.count ?? 0), at, takerSide: t.taker_side === 'yes' || t.taker_side === 'no' ? t.taker_side : null }] : []
+    })
   }
 
   // Public trade prints on one market between two times. One page is enough:

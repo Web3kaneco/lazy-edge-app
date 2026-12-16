@@ -49,7 +49,7 @@ describe('report', () => {
     const subject = reportSubject('bug', '0.2.0-beta.3')
     const short = mailtoUrl('support@lazyedge.net', subject, 'Short report\nline two')
     expect(short.full).toBe(true)
-    expect(short.url).toMatch(/^mailto:support@lazyedge\.net\?subject=Lazy%20Edge%200\.2\.0-beta\.3%20Bug%20report&body=Short%20report%0D%0Aline%20two$/)
+    expect(short.url).toMatch(/^mailto:support@lazyedge\.net\?subject=LazyEdge%200\.2\.0-beta\.3%20Bug%20report&body=Short%20report%0D%0Aline%20two$/)
     const long = mailtoUrl('support@lazyedge.net', subject, 'x'.repeat(5000))
     expect(long.full).toBe(false)
     expect(long.url.length).toBeLessThanOrEqual(MAILTO_MAX)
@@ -63,7 +63,7 @@ describe('report', () => {
   })
 
   it('names the play in the subject', () => {
-    expect(reportSubject('play', '0.2.0-beta.3', 'SEA -3.5')).toBe('Lazy Edge 0.2.0-beta.3 Play report: SEA -3.5')
+    expect(reportSubject('play', '0.2.0-beta.3', 'SEA -3.5')).toBe('LazyEdge 0.2.0-beta.3 Play report: SEA -3.5')
   })
 })
 

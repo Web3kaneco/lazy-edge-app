@@ -137,28 +137,38 @@ export interface NflMarketMap {
 // and no venue contract. The game's own Kalshi moneyline tickers from the
 // market map end in each team's code (KXNFLGAME-99JAN22NYJLAC-NYJ), so a row
 // whose team matches one exactly becomes a play on YES of that ticker
-// (2026-11-21: Kaneco's bot could not trade most NFL picks for want of one).
-// A team that matches neither ticker, or a ticker another row already
-// prices, stays information.
-export function nflInfoToKalshi(signals: Signal[], maps: Record<string, NflMarketMap>): Signal[] {
-  const priced = new Set(signals.flatMap((s) => s.quotes.map((q) => q.contract)))
-  return signals.map((s) => {
-    if (s.sport !== 'NFL' || s.lane !== 'MONEYLINE' || s.quotes.length || !s.signalType.startsWith('INFO_')) return s
+// (2026-11-21: the confident picks bot could not trade most NFL picks for want of one).
+//
+// 2026-12-10: the board now also sends each game's moneyline as Kalshi rows,
+// YES on one team's ticker and NO on the other's ("NO: CHI wins"). A
+// consensus row on the team Kalshi's YES row already backs is the same play
+// twice and is dropped. One on the other team (CHI wins at 90%, the Kalshi
+// rows backing MIA) is still YES on CHI's own ticker: only a YES already on
+// that ticker makes it a repeat, not the NO row. Before this, every such pick
+// reached the bots with no contract and was skipped as no_venue every cycle
+// ("that's an error and should be noted and come out in our
+// checks"). A consensus moneyline that matches no ticker is now a refusal in
+// the feed's checks, not a signal no bot can buy.
+export function nflInfoToKalshi(signals: Signal[], maps: Record<string, NflMarketMap>, refused: { source: string; reason: string }[] = []): Signal[] {
+  const priced = new Set(signals.flatMap((s) => s.quotes.map((q) => `${q.contract}:${q.side}`)))
+  return signals.flatMap((s) => {
+    if (s.sport !== 'NFL' || s.lane !== 'MONEYLINE' || s.quotes.length || !s.signalType.startsWith('INFO_')) return [s]
     // The API's team code, in Kalshi's spelling (JAX is JAC, LA is LAR).
     const team = kalshiNflCode(s.signalType.slice(5))
     const m = maps[s.gameId]
     const home = m?.kalshi_moneyline_home && m.kalshi_moneyline_home.split('-').pop() === team ? m.kalshi_moneyline_home : null
     const away = m?.kalshi_moneyline_away && m.kalshi_moneyline_away.split('-').pop() === team ? m.kalshi_moneyline_away : null
     const ticker = home ?? away
-    if (!ticker || priced.has(ticker)) return s
-    priced.add(ticker)
-    return {
+    if (!ticker) { refused.push({ source: 'nfl.consensus', reason: `${s.title} (${s.gameId}): no Kalshi moneyline for ${team}${m ? '' : ', the game has no market map'}` }); return [] }
+    if (priced.has(`${ticker}:yes`)) return []
+    priced.add(`${ticker}:yes`)
+    return [{
       ...s,
       key: `nfl:${s.gameId}:MONEYLINE:${ticker}:yes`,
       signalType: home ? 'BUY_HOME' : 'BUY_AWAY', explicitSide: 'yes',
       quotes: [{ venue: 'kalshi', contract: ticker, side: 'yes', ask: null, askSize: null, priceAgeS: null }],
       why: [s.why, "the API's consensus pick, matched to Kalshi's moneyline"].filter(Boolean).join('; ')
-    }
+    }]
   })
 }
 
@@ -466,7 +476,50 @@ export function comebackOf(r: any): Signal['comeback'] | null {
   if (winP === null || winP < 0 || winP > 1) return null
   const trailingHome = isHomeTeam(r?.comeback_trailing_team, r)
   if (trailingHome === null) return null
-  return { winP, trailingHome, deficit: num(r?.comeback_deficit), bucket: r?.comeback_bucket ? String(r.comeback_bucket) : null }
+  const coverP = num(r?.comeback_cover_prob)
+  return { winP, trailingHome, deficit: num(r?.comeback_deficit), bucket: r?.comeback_bucket ? String(r.comeback_bucket) : null, coverP: coverP !== null && coverP >= 0 && coverP <= 1 ? coverP : null, tier: r?.comeback_tier ? String(r.comeback_tier) : null }
+}
+
+// The feed's momentum on a row: its state and the edge's last change.
+export function momentumOf(r: any): NonNullable<Signal['momentum']> {
+  return { state: r?.momentum_state ? String(r.momentum_state) : null, velocity: num(r?.edge_velocity) }
+}
+
+// Comeback run plays (2026-12-12: "trade opportunities when the
+// comeback number is high ... or if the run for the losing team is
+// predicted"). From the third quarter, a team down 5 or more carries the
+// measured chance it gets back within 3; each such row gives one play, the
+// trailing team's moneyline, marked runOnly so only a bot set to buy runs
+// reads it. runPts, the points cut lately, is set by the engine.
+export function nbaRunSignals(body: any, now: number): Normalized {
+  const out: Normalized = { signals: [], refused: [] }
+  for (const r of Array.isArray(body) ? body : []) {
+    const comeback = comebackOf(r)
+    if (!comeback || comeback.coverP == null || nbaRowProblem(r)) continue
+    const pHome = num(r.our_prob)
+    if (pHome === null || pHome <= 0 || pHome >= 1) continue
+    const home = comeback.trailingHome
+    const ticker = String((home ? r.kalshi_home_ticker : r.kalshi_away_ticker) ?? '')
+    if (!ticker) { out.refused.push({ source: 'nba.runs', reason: `no ticker for the trailing team on ${r.game_id}` }); continue }
+    const mid = num(r.kalshi_implied)
+    const clock = parseNbaClock(r.clock, r.period)
+    const team = home ? r.home_team : r.away_team
+    const ourP = home ? pHome : 1 - pHome
+    const marketP = mid === null || mid <= 0 || mid >= 1 ? null : home ? mid : 1 - mid
+    out.signals.push({
+      key: `nba:${r.game_id}:MONEYLINE:${home ? 'home' : 'away'}:run`, sport: 'NBA', lane: 'MONEYLINE',
+      phase: nbaPhase(r, clock), gameId: String(r.game_id),
+      title: `${r.away_team ?? ''} @ ${r.home_team ?? ''} ${team ?? ''} to win (comeback run)`.trim(),
+      signalType: home ? 'BUY_HOME' : 'BUY_AWAY', explicitSide: 'yes',
+      ourP, marketP, edgePp: marketP === null ? null : (ourP - marketP) * 100,
+      label: 'PRICE_GAP', kelly: null, trigger: false, measured: false, clock,
+      quotes: [{ venue: 'kalshi', contract: ticker, side: 'yes', ask: null, askSize: null, priceAgeS: null }],
+      why: `down ${comeback.deficit ?? '?'}, gets back within 3 ${Math.round(comeback.coverP * 100)}% of the time from here${r.momentum_state && r.momentum_state !== 'NEUTRAL' ? `; momentum ${String(r.momentum_state).toLowerCase().replace('_', ' ')}` : ''}`,
+      receivedAt: now, matchup: matchupOf(r), team: nbaTeamState(r, home),
+      comeback, momentum: momentumOf(r), runOnly: true
+    })
+  }
+  return out
 }
 
 // With picks on (a bot buys our pick), every fresh row also gives our pick,
@@ -504,7 +557,8 @@ export function nbaLiveEdges(body: any, now: number, picks = false): Normalized 
         receivedAt: now, matchup: matchupOf(r),
         team: nbaTeamState(r, home),
         ...(pickOnly ? { pickOnly: true } : {}),
-        ...(comeback ? { comeback } : {})
+        ...(comeback ? { comeback } : {}),
+        momentum: momentumOf(r)
       }
     }
 
@@ -563,7 +617,7 @@ export function nbaPicks(body: any, now: number): Normalized {
     const ticker = String(r.target_kalshi_ticker ?? '')
     if (!ticker) { refuse(`no ticker for our pick on ${gid}`); continue }
     const clock = parseNbaClock(r.clock, r.period)
-    // The row's own phase decides once the API sends it (API #981: pregame
+    // The row's own phase decides once the API sends it (the API's pick fields: pregame
     // picks are designated up to the tip); the clock and score only stand in
     // for an older row. A game with points on the board is never pregame.
     const rowPhase = String(r.phase ?? '').toLowerCase()
@@ -580,7 +634,7 @@ export function nbaPicks(body: any, now: number): Normalized {
     const cp = num(r.corrected_p)
     const season = tally(r.record_season)
     const week = tally(r.record_7d)
-    // API #981: the market's chance on our pick, whether the market has our
+    // The API's pick fields: the market's chance on our pick, whether the market has our
     // pick winning too, and in play whether the pick changed at the tip.
     const marketP = num(r.market_p)
     const favorite = typeof r.pick_is_favorite === 'boolean' ? r.pick_is_favorite : null
@@ -685,8 +739,26 @@ export function nbaSpreadLadder(liveRow: any, rungs: any, now: number): Normaliz
 const PROP_STATS = [
   { label: 'points', pre: '', key: 'pts', now: 'current_points' },
   { label: 'rebounds', pre: 'reb_', key: 'reb', now: 'current_rebounds' },
-  { label: 'assists', pre: 'ast_', key: 'ast', now: 'current_assists' }
+  { label: 'assists', pre: 'ast_', key: 'ast', now: 'current_assists' },
+  // Threes made (added to the API 2026-12-15): the 3pm_ prefix on every field and
+  // current_threes, Kalshi's KXNBA3PT ladder.
+  { label: 'threes', pre: '3pm_', key: '3pm', now: 'current_threes' }
 ] as const
+
+// The feed's exact chance on every Kalshi rung, counted from the live sim's
+// runs (backend reply, 2026-12-05: pts_rungs, reb_rungs, ast_rungs as
+// [{ line, p_over, ticker }]). Null until the feed sends it; rows that cannot
+// be read are dropped.
+function feedRungs(v: unknown): { line: number; pOver: number; ticker?: string }[] | null {
+  if (!Array.isArray(v)) return null
+  const out: { line: number; pOver: number; ticker?: string }[] = []
+  for (const r of v) {
+    const line = num(r?.line), pOver = num(r?.p_over)
+    if (line === null || pOver === null || pOver < 0 || pOver > 1) continue
+    out.push({ line, pOver, ...(r?.ticker ? { ticker: String(r.ticker) } : {}) })
+  }
+  return out.length ? out : null
+}
 
 export function nbaProps(body: unknown, now: number): Normalized {
   const out: Normalized = { signals: [], refused: [] }
@@ -754,7 +826,7 @@ export function nbaProps(body: unknown, now: number): Normalized {
           receivedAt: now, matchup,
           prop: {
             line, soFar: sofar, over, teamLead, rank, player: name, stat: s.key,
-            ...(live ? { statsAt: epochMs(p.updated_at), pricedAt: epochMs(p.c2_priced_at), liveModel: p.live_model ? String(p.live_model) : null, minutes: num(p.minutes_played) } : {})
+            ...(live ? { statsAt: epochMs(p.updated_at), pricedAt: epochMs(p.c2_priced_at), liveModel: p.live_model ? String(p.live_model) : null, minutes: num(p.minutes_played), mean: num(p[`${s.pre}projected_final`]), rungs: feedRungs(p[`${s.key}_rungs`]) } : {})
           }
         })
       }

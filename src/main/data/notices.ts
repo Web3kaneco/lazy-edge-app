@@ -65,8 +65,8 @@ export const notices = {
       all = found.notices
       required = found.upgradeBelow ? { version: found.upgradeBelow, reason: found.upgradeReason } : null
       checkedAt = Date.now()
-      for (const n of all) if (n.level !== 'info') notifyOnce(`notice:${n.id}`, `Lazy Edge: ${n.title}`, n.body)
-      if (required) notifyOnce(`required:${required.version}`, 'Lazy Edge needs an update', required.reason ?? `Versions before ${required.version} should be updated. Open the app for the download.`)
+      for (const n of all) if (n.level !== 'info') notifyOnce(`notice:${n.id}`, `LazyEdge: ${n.title}`, n.body)
+      if (required) notifyOnce(`required:${required.version}`, 'LazyEdge needs an update', required.reason ?? `Versions before ${required.version} should be updated. Open the app for the download.`)
     } catch {
       // Offline, or the file is missing: keep what was last shown and try again later.
     }
@@ -77,7 +77,7 @@ export const notices = {
   updateAvailable(version: string): void {
     if (available === version) return
     available = version
-    notifyOnce(`update:${version}`, `Lazy Edge ${version} is available`, `You have ${app.getVersion()}. Open the app to download it; your bots, ledger and keys carry over.`)
+    notifyOnce(`update:${version}`, `LazyEdge ${version} is available`, `You have ${app.getVersion()}. Open the app to download it; your bots, ledger and keys carry over.`)
     emit()
   },
 

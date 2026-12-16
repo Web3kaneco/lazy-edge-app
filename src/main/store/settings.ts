@@ -24,17 +24,30 @@ const safeId = (id: string): string => {
   return id
 }
 
+let accountCache: { at: number; a: AccountSettings } | null = null
+
 export const settingsStore = {
   init(): void {
     mkdirSync(botsDir(), { recursive: true })
   },
 
+  // Read from disk at most once a second (2026-12-10: it was read and
+  // validated thousands of times a bot cycle). Saving here refreshes it at
+  // once, so the kill switch and every limit apply the moment they are saved;
+  // each caller gets its own copy.
   account(): AccountSettings {
-    const path = join(root(), 'account.json')
-    if (!existsSync(path)) return structuredClone(DEFAULT_ACCOUNT)
-    const parsed = AccountSettings.safeParse(JSON.parse(readFileSync(path, 'utf8')))
-    // A corrupt account file falls back to the inert defaults: dry run on.
-    return parsed.success ? parsed.data : structuredClone(DEFAULT_ACCOUNT)
+    if (!accountCache || Date.now() - accountCache.at > 1000) {
+      const path = join(root(), 'account.json')
+      let a: AccountSettings
+      if (!existsSync(path)) a = structuredClone(DEFAULT_ACCOUNT)
+      else {
+        const parsed = AccountSettings.safeParse(JSON.parse(readFileSync(path, 'utf8')))
+        // A corrupt account file falls back to the inert defaults: dry run on.
+        a = parsed.success ? parsed.data : structuredClone(DEFAULT_ACCOUNT)
+      }
+      accountCache = { at: Date.now(), a }
+    }
+    return structuredClone(accountCache.a)
   },
 
   // Once, for an account file from before the bot's mode became the only live
@@ -59,8 +72,31 @@ export const settingsStore = {
     // Validation drops the old fields; a file that no longer validates is
     // left alone and account() keeps falling back to the inert defaults.
     const parsed = AccountSettings.safeParse(raw)
-    if (parsed.success) atomicWrite(path, parsed.data)
+    if (parsed.success) { atomicWrite(path, parsed.data); accountCache = null }
     return moved
+  },
+
+  // Once (2026-12-15): the feed added threes made, and an empty "prop sides
+  // switched off" list means every side, so each bot saved before then would
+  // start buying threes the moment the API sent them, live bots included.
+  // Each gets both threes sides switched off instead; the user unticks them
+  // on the bots that should trade threes. A bot that already names a threes
+  // side was set by hand and is left alone. Returns the names changed.
+  migrateThrees(): string[] {
+    const marker = join(root(), 'threes-off.done')
+    if (existsSync(marker)) return []
+    const changed: string[] = []
+    for (const b of settingsStore.bots()) {
+      const off = b.market.propSidesOff
+      if (off.includes('3PM over') || off.includes('3PM under')) continue
+      // Written straight, not through saveBot: the bot already runs as it is,
+      // so a save time check it would now fail must not leave threes on.
+      const doc = BotSettings.parse({ ...b, market: { ...b.market, propSidesOff: [...off, '3PM over', '3PM under'] } })
+      atomicWrite(join(botsDir(), `${safeId(doc.id)}.json`), doc)
+      changed.push(b.name)
+    }
+    writeFileSync(marker, new Date().toISOString())
+    return changed
   },
 
   saveAccount(input: unknown): AccountSettings {
@@ -68,6 +104,7 @@ export const settingsStore = {
     if (!checked.success) throw new Error(notSaved(plainIssues(checked.error.issues), 'the account keeps its last saved limits'))
     const doc = checked.data
     atomicWrite(join(root(), 'account.json'), doc)
+    accountCache = { at: Date.now(), a: structuredClone(doc) }
     return doc
   },
 

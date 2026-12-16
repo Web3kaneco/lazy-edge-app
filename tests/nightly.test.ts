@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { grade, missedContract, nightlyReport, seenPlays, tally, uniquePlays, type NightMissed, type NightTicket } from '../src/main/report/nightly'
+import { grade, missedContract, nightlyReport, propQuarterSection, seenPlays, tally, uniquePlays, type NightMissed, type NightTicket } from '../src/main/report/nightly'
 
 // Made up, in the shape of the app's ledger and missed files.
 const at = (h: number, day = 2): number => new Date(2099, 1, day, h).getTime()
@@ -62,7 +62,7 @@ describe('the night', () => {
     const md = nightlyReport({
       day: '2099-02-02',
       tickets: [ticket(), ticket({ venue: 'paper', botName: 'Paper One' }), ticket({ createdAt: at(20, 1), pnlUsd: -6.17 }), ticket({ createdAt: at(2, 3), pnlUsd: 100 })],
-      skips: [{ at: at(21), botId: 'b1', gate: 'no_venue', detail: 'kalshi:ev 0.2c, novig:stale' }],
+      skips: [{ at: at(21), botId: 'b1', gate: 'no_venue', detail: 'kalshi:ev 0.2c, novig:stale' }, { at: at(21), botId: 'b2', gate: 'no_venue', detail: 'no contract on this signal' }],
       notes: [{ at: at(19), botId: 'b1', text: 'Bot One: market.venues kalshi -> kalshi/novig' }],
       missed: { '2099-02-02': [missed()] },
       arbs: [],
@@ -72,6 +72,38 @@ describe('the night', () => {
     // 2 AM on the 3rd is still the night of the 2nd: two live trades tonight.
     expect(md).toContain('Live settled 2 trades for +$103.83')
     expect(md).toContain('| novig:stale | 1 |')
+    expect(md).toContain('Plays that reached a bot with no contract (an error to fix): 1, b2 1.')
     expect(md).toContain('* Bot One: market.venues kalshi -> kalshi/novig')
+  })
+})
+
+describe('NBA props by stat, side and quarter', () => {
+  const prop = (contract: string, side: 'yes' | 'no', quarter: 'Q2' | 'Q3', pnlUsd: number, liveModel: string | null, h = 20): NightTicket => ticket({
+    contract, side, pnlUsd, createdAt: at(h), signalKey: `nba:g1:PROP:${contract}`, filledContracts: 10, avgFillC: 50,
+    play: { sport: 'NBA', lane: 'PROP', phase: 'live', label: 'PRICE_GAP', hot: false, measured: false, edgePp: 5, ourP: 0.6, quarter, ...(liveModel ? { trail: { liveModel } as never } : {}) }
+  })
+
+  it('splits trades by stat, side and quarter, on the newest model and on every model', () => {
+    const md = propQuarterSection([
+      prop('KXNBAPTS-99FEB02AWYHOM-HOMX1-20', 'no', 'Q3', 2, 'c2'),
+      prop('KXNBAPTS-99FEB02AWYHOM-HOMX1-20', 'no', 'Q3', -5, null, 18),
+      prop('KXNBAREB-99FEB02AWYHOM-HOMX1-8', 'yes', 'Q2', -5, 'c2')
+    ], [], {}).join('\n')
+    expect(md).toContain('### Trades on the current live model (c2, from 2099-02-02)')
+    // On c2: $2 on $5 staked, one trade.
+    expect(md).toMatch(/\| Points under \|  \|  \|  \| 40% of 1 \(\+\$2\.00\) \|/)
+    expect(md).toContain('| Rebounds over |  |  | -100% of 1 (-$5.00) |')
+    // Every model: the older Q3 under too, -$3 on $10.
+    expect(md).toContain('-30% of 2 (-$3.00)')
+  })
+
+  it('grades passed over 3+ edge plays once per contract, side and quarter', () => {
+    const big = (q: 'Q2' | 'Q3', gate = 'min_edge'): NightMissed => missed({ gate, play: { ...missed().play, edgePp: 4, marketP: 0.5, quarter: q } })
+    const md = propQuarterSection([prop('KXNBAAST-99FEB02AWYHOM-HOMX1-4', 'yes', 'Q2', 1, null)], [big('Q2'), big('Q2', 'min_chance'), big('Q3'), missed()], { 'KXNBAPTS-99FEB02AWYHOM-HOMX1-20': 'yes' }).join('\n')
+    expect(md).toContain('| Points over |  |  | 48.3c of 1 at 50c | 48.3c of 1 at 50c |  |')
+  })
+
+  it('writes nothing without prop trades', () => {
+    expect(propQuarterSection([ticket()], [], {})).toEqual([])
   })
 })

@@ -6,6 +6,8 @@ import { z } from 'zod'
 import type { ProviderId } from '@shared/schema'
 import { requestJson } from '../data/http'
 import { vault, type SecretName } from '../store/vault'
+import { AI_NAMES, aiErrorText } from './errors'
+import { meter } from './meter'
 import { strictJsonSchema, type AiProvider, type JsonRequest } from './types'
 
 interface Spec {
@@ -48,12 +50,13 @@ export class CompatibleProvider implements AiProvider {
   }
 
   async json<T>(req: JsonRequest<T>): Promise<T> {
+    const model = await this.pick(req.model)
     const res = await requestJson<any>(`${this.spec.base}/chat/completions`, {
       method: 'POST',
       headers: this.headers(),
       timeoutMs: req.depth === 'careful' ? 120_000 : 30_000,
       body: {
-        model: await this.pick(req.model),
+        model,
         messages: [
           { role: 'system', content: req.system },
           { role: 'user', content: req.user }
@@ -64,6 +67,8 @@ export class CompatibleProvider implements AiProvider {
         }
       }
     })
+    // Counted, though this app knows no price for these providers.
+    meter.record(req.purpose ?? 'questions', String(res.model ?? model), Number(res.usage?.prompt_tokens ?? 0), Number(res.usage?.completion_tokens ?? 0))
     const choice = res.choices?.[0]
     if (choice?.finish_reason === 'length') throw new Error('The model ran out of room before finishing')
     if (choice?.message?.refusal) throw new Error(`The model declined: ${choice.message.refusal}`)
@@ -75,7 +80,7 @@ export class CompatibleProvider implements AiProvider {
       const models = await this.models()
       return { ok: true, detail: `Connected. ${models.length} models available.` }
     } catch (err) {
-      return { ok: false, detail: (err as Error).message }
+      return { ok: false, detail: aiErrorText(err, AI_NAMES[this.id]) }
     }
   }
 }
@@ -119,6 +124,7 @@ export class OllamaProvider implements AiProvider {
         ]
       }
     })
+    meter.record(req.purpose ?? 'questions', `ollama:${model}`, Number(res.prompt_eval_count ?? 0), Number(res.eval_count ?? 0))
     return req.schema.parse(JSON.parse(res.message?.content ?? ''))
   }
 
@@ -129,7 +135,7 @@ export class OllamaProvider implements AiProvider {
         ? { ok: true, detail: `Connected. Local models: ${models.slice(0, 5).join(', ')}.` }
         : { ok: false, detail: 'Ollama answered but has no models installed. Run ollama pull first.' }
     } catch (err) {
-      return { ok: false, detail: `Could not reach Ollama at ${this.base()}: ${(err as Error).message}` }
+      return { ok: false, detail: aiErrorText(err, AI_NAMES.ollama) }
     }
   }
 }

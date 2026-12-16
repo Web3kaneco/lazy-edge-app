@@ -1,4 +1,4 @@
-// The Novig connection (internal/novig-plan.md, phase 1). Read only for now:
+// The Novig connection. Read only for now:
 // it proves the saved key works by reading the subaccount's balance. It is
 // not yet a venue the engine trades on, so no bot can reach Novig until the
 // later phases are built and switched on.

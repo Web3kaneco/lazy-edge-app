@@ -1,11 +1,11 @@
-# Installing Lazy Edge Desktop (beta)
+# Installing LazyEdge Desktop (beta)
 
-Lazy Edge Desktop is beta software. It is unfinished, still being tested, and may contain faults that place, miss, size or price orders wrongly. Use it only with money you can afford to lose entirely.
+LazyEdge Desktop is beta software. It is unfinished, still being tested, and may contain faults that place, miss, size or price orders wrongly. Use it only with money you can afford to lose entirely.
 
 ## What you need
 
 1. A Windows 10 or 11 computer.
-2. A Lazy Edge account with API access (a paid plan, or 5 or more Lazy Lions in a linked wallet).
+2. A LazyEdge account with API access (a paid plan, or 5 or more Lazy Lions in a linked wallet).
 3. Optional: a Kalshi or Polymarket account and API key of your own, for live trading. Paper trading needs neither.
 4. Optional: an Anthropic, OpenAI or xAI key, or a local Ollama model, for drafting strategies and agent mode.
 
@@ -34,15 +34,15 @@ This is expected for an unsigned beta and does not by itself mean the file is ha
 
 1. **Windows SmartScreen warning.** Choose **More info**, then **Run anyway**. If your browser blocks the download, choose to keep it.
 2. **Terms.** Read the terms of use and risk, tick each acknowledgement, and choose I agree. A new version of the terms asks again.
-3. **Lazy Edge API key.** Make a key at lazyedge.net/settings and paste it on Settings, Keys. The app checks it with Lazy Edge before saving it. Until it is in, a red bar says bots have no data to trade on.
-4. **Bots.** Eleven starter bots are already in your list, switched off and in paper. Switch one on and start the engine to watch it trade practice money.
+3. **LazyEdge API key.** Make a key at lazyedge.net/settings and paste it on Settings, Keys. The app checks it with LazyEdge before saving it. Until it is in, a red bar says bots have no data to trade on.
+4. **Bots.** The starter bots are already in your list, switched off and in paper. Switch one on and press **Start** to watch it trade practice money.
 5. **Keys** (optional). Add your exchange or AI keys on the Keys screen. They are encrypted by Windows and never leave your computer except to the venue or provider they belong to.
 
-Live trading stays in dry run until you turn dry run off on the Account screen, and every live bot asks for confirmation before it is switched on.
+A bot trades real money only when you set its mode to Live, and the app asks you to confirm before it does. The kill switch, Stop everything at the top right, stops every live order at once.
 
 ## Where your data lives
 
-Everything the app stores stays on your computer, in `%APPDATA%\Lazy Edge`: your settings, bots, trade ledger, accuracy checks and encrypted keys. None of it is ever uploaded to GitHub or to Lazy Edge, and it does not live next to the exe, so you can move or replace the exe freely.
+Everything the app stores stays on your computer, in `%APPDATA%\Lazy Edge`: your settings, bots, trade ledger, accuracy checks and encrypted keys. None of it is ever uploaded to GitHub or to LazyEdge, and it does not live next to the exe, so you can move or replace the exe freely.
 
 ## Updating
 
@@ -50,7 +50,7 @@ The app checks this repository's releases every time it starts. When a newer ver
 
 While the beta is unsigned, the app never downloads or installs an update on its own; you choose when to update. Once builds are signed, updates can install in one click inside the app.
 
-The version you are running is shown at the top of the app, beside the Lazy Edge logo.
+The version you are running is shown at the top of the app, beside the LazyEdge logo.
 
 ## Uninstalling
 
@@ -62,6 +62,6 @@ Open an issue on this repository with:
 
 1. The version shown at the top of the app.
 2. What you did, what you expected, and what happened.
-3. The detail line from the Dashboard or Ledger, if there is one.
+3. The decision line from Home, or the trade from Results, if there is one. Settings, Report a problem builds a report you can read before you send it.
 
 Never paste an API key, private key, or anything from the Keys screen into an issue. Report a security problem privately through a GitHub security advisory instead.

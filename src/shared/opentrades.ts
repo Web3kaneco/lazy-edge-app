@@ -1,4 +1,4 @@
-// Open trades for Home (the owner, 2026-12-02: "I have money in play but can't see
+// Open trades for Home (2026-12-02: "I have money in play but can't see
 // what it is"). The venue's own positions are the truth, since they include
 // trades placed from another computer; the ledger adds which bot made each
 // one and what the play was. Paper trades exist only in the ledger.

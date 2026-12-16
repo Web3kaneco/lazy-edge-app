@@ -21,7 +21,7 @@ export function shareCode(bot: BotSettings): string {
 
 export function readShareCode(code: string, id: string): BotSettings {
   const text = code.trim()
-  if (!text.startsWith(PREFIX)) throw new Error('That is not a Lazy Edge bot code. Codes start with LEBOT1:')
+  if (!text.startsWith(PREFIX)) throw new Error('That is not a LazyEdge bot code. Codes start with LEBOT1:')
   if (text.length > MAX_CODE) throw new Error('That code is too long to be a bot.')
   let raw: unknown
   try { raw = JSON.parse(fromBase64Url(text.slice(PREFIX.length))) } catch { throw new Error('That code is damaged. Copy it again in full.') }

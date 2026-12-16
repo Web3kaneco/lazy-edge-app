@@ -20,16 +20,16 @@ export const auth = {
 
   async setKey(raw: string): Promise<KeyCheck> {
     const key = String(raw ?? '').trim()
-    if (!key) throw new Error('Paste your Lazy Edge API key first.')
-    if (/\s/.test(key) || key.length > 512) throw new Error('That does not look like a Lazy Edge API key. Copy it again from lazyedge.net/settings.')
+    if (!key) throw new Error('Paste your LazyEdge API key first.')
+    if (/\s/.test(key) || key.length > 512) throw new Error('That does not look like a LazyEdge API key. Copy it again from lazyedge.net/settings.')
     const check = await requestJson<{ prefix: string; tier: string }>(`${API_BASE}/v1/account/usage`, {
       headers: { Authorization: `Bearer ${key}` }
     }).then(
       (usage): KeyCheck => ({ prefix: usage.prefix, tier: usage.tier }),
       (err): KeyCheck => {
-        if (err instanceof HttpError && err.status === 401) throw new Error('Lazy Edge refused that key. Check it is copied in full, or make a new one at lazyedge.net/settings.')
+        if (err instanceof HttpError && err.status === 401) throw new Error('LazyEdge refused that key. Check it is copied in full, or make a new one at lazyedge.net/settings.')
         if (err instanceof HttpError && err.status === 402) return { prefix: '', tier: '', planInactive: true }
-        throw new Error(`Could not check the key with Lazy Edge, so it was not saved: ${(err as Error).message}`)
+        throw new Error(`Could not check the key with LazyEdge, so it was not saved: ${(err as Error).message}`)
       }
     )
     await vault.set('lazyedge.apiKey', key)

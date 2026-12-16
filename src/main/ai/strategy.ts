@@ -79,14 +79,14 @@ const APP_FACTS = `How the app works, which you must use instead of listing a re
 
 Your recommendation: say in plain words, with that math and the numbers that matter, what you would set and why, what the trader should change themselves on the bot (money and sizing), and the trade off. Recommend settings only; never predict an outcome or pick a trade.`
 
-const SYSTEM = (guide: string, defaults: BotSettings): string => `You turn a trader's plain English description into a Lazy Edge bot settings draft.
+const SYSTEM = (guide: string, defaults: BotSettings): string => `You turn a trader's plain English description into a LazyEdge bot settings draft.
 
 Rules:
 1. Start from the measured defaults below. Change a field only when the description asks for it. A default you keep is the right answer, not a lazy one.
 2. Every default was measured on real fills. If the description asks for something looser than a default, set what they asked and say in the explanation which measured lesson that relaxes.
 3. You only fill settings and recommend them. You never decide trades or predict outcomes.
 4. If the description asks for something these settings cannot express, leave the settings at their defaults for it and list it in unsupported, in the trader's own words.
-5. Probabilities are in probability points (5 means 5pp). Prices are in cents. Money is in dollars. maxTrailingPoints is the most points a team the bot backs may be behind in a live game, every quarter, and -1 means no limit; favoritesOnly backs only the team the market prices to win. buyOurPick buys only the side the Lazy Edge number has winning and ignores minEdgePp and minEvCents; set it only when the description asks to follow our pick or the model's favourite rather than the edge. flatSize makes every trade maxTradeUsd instead of Kelly sizing; a bot with buyOurPick needs it, because Kelly sizes a trade with no edge at nothing. pickGapPp, with buyOurPick, is the fewest points our chance must sit above the price, such as 3 for "priced at least 3 points under our number"; use -1 when the description does not ask for it.
+5. Probabilities are in probability points (5 means 5pp). Prices are in cents. Money is in dollars. maxTrailingPoints is the most points a team the bot backs may be behind in a live game, every quarter, and -1 means no limit; favoritesOnly backs only the team the market prices to win. buyOurPick buys only the side the LazyEdge number has winning and ignores minEdgePp and minEvCents; set it only when the description asks to follow our pick or the model's favourite rather than the edge. flatSize makes every trade maxTradeUsd instead of Kelly sizing; a bot with buyOurPick needs it, because Kelly sizes a trade with no edge at nothing. pickGapPp, with buyOurPick, is the fewest points our chance must sit above the price, such as 3 for "priced at least 3 points under our number"; use -1 when the description does not ask for it.
 6. Write the explanation as two or three plain sentences.
 
 ${APP_FACTS}
@@ -94,14 +94,14 @@ ${APP_FACTS}
 Ruleset ${RULESET_VERSION}. Measured defaults:
 ${JSON.stringify(defaults, null, 2)}
 
-How to read the Lazy Edge data the bot trades on:
+How to read the LazyEdge data the bot trades on:
 ${guide}`
 
-// Editing a bot the user already has (the owner, 2026-11-20: "just type things in
+// Editing a bot the user already has (2026-11-20: "just type things in
 // to the AI and have it do the settings"). The model starts from that bot,
 // changes only what the request asks, and never touches money: trade size,
 // sizing, the loss stop, or paper or live. Those stay the user's.
-const EDIT = (guide: string, current: BotSettings): string => `You change a Lazy Edge bot's settings to do what the trader asks, in plain English.
+const EDIT = (guide: string, current: BotSettings): string => `You change a LazyEdge bot's settings to do what the trader asks, in plain English.
 
 Rules:
 1. Start from the bot's current settings below. Change only what the request asks for and keep every other field exactly as it is now.
@@ -109,7 +109,7 @@ Rules:
 3. You only fill settings and recommend them. You never decide trades or predict outcomes.
 4. Words traders use: "chance", "likely to hit", "trending to hit" or "on pace" mean our probability that the play pays out, the minChance fields, set per quarter; "the edge" or "priced under our number" mean minEdgePp, the points our chance sits above the price. Player props are the PROP lane. "In game", "live" or "in play" is phase live; "the 2nd, 3rd and 4th quarters" is quarters Q2, Q3 and Q4, and a quarter left out is never traded. A quarter not traded can keep its minChance value.
 5. If the request asks for something these settings cannot express, leave the settings for it as they are and list it in unsupported, in the trader's own words.
-6. Probabilities are in probability points (5 means 5pp). Prices are in cents. maxTrailingPoints is the most points a team the bot backs may be behind, every quarter, and -1 means no limit. buyOurPick buys only the side the Lazy Edge number has winning; pickGapPp is then the fewest points our chance must sit above the price, or -1.
+6. Probabilities are in probability points (5 means 5pp). Prices are in cents. maxTrailingPoints is the most points a team the bot backs may be behind, every quarter, and -1 means no limit. buyOurPick buys only the side the LazyEdge number has winning; pickGapPp is then the fewest points our chance must sit above the price, or -1.
 7. Keep the name unless the request asks for a new one. Write the explanation as two or three plain sentences saying what changed. Even when nothing changes, the recommendation must answer the request with the math.
 
 ${APP_FACTS}
@@ -117,7 +117,7 @@ ${APP_FACTS}
 Current settings:
 ${JSON.stringify(current, null, 2)}
 
-How to read the Lazy Edge data the bot trades on:
+How to read the LazyEdge data the bot trades on:
 ${guide}`
 
 export async function draftStrategy(provider: AiProvider, sentence: string, guide: string, model?: string, current?: BotSettings): Promise<StrategyResult> {
@@ -128,7 +128,9 @@ export async function draftStrategy(provider: AiProvider, sentence: string, guid
     schema: Draft,
     schemaName: 'bot_settings_draft',
     model,
-    depth: 'careful'
+    depth: 'careful',
+    // Only ever drafted because the trader asked.
+    purpose: 'questions'
   })
 
   const bot: BotSettings = structuredClone(base)
@@ -145,7 +147,8 @@ export async function draftStrategy(provider: AiProvider, sentence: string, guid
     venues: d.venues.length ? d.venues : base.market.venues,
     propTopPlayers: d.propTopPlayers < 1 ? null : Math.min(30, Math.round(d.propTopPlayers)),
     // Not an AI field: an edit keeps the sides the user switched off.
-    propSidesOff: base.market.propSidesOff ?? []
+    propSidesOff: base.market.propSidesOff ?? [],
+    propLine: base.market.propLine ?? 'api'
   }
   bot.entry = {
     ...base.entry,

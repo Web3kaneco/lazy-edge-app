@@ -68,6 +68,9 @@ export interface Ticket {
   // guards (one per market, no opposing bets) read Kalshi tickers, so a Novig
   // position counts as this one there. Missing on Kalshi and older tickets.
   market?: string
+  // One add to a team the bot already held (guards.add, 2026-12-13), so adds
+  // can be counted, one a game, and graded apart from first entries.
+  add?: true
 }
 
 // The contract a ticket holds, as the position guards read it: a Novig

@@ -1,4 +1,4 @@
-// How our combo picks did (the owner, 2026-12-03: "track each one we publish
+// How our combo picks did (2026-12-03: "track each one we publish
 // even if I don't play it; need to see winners overall and how it does").
 // Every combo the Combos screen shows is recorded once a day, played or not,
 // with the group it showed in and the price we estimated; after the games
@@ -23,13 +23,16 @@ export interface ShownCombo {
   estimateC: number
   title: string
   legs: ShownLeg[]
+  // Which way the list was built: market first from 4 Dec 2026, else the
+  // earlier rules (legs at our own cut chance).
+  system?: 'market_first'
 }
 
-// The trader's own choice on a combo (the owner, 2026-12-04: "learn from
+// The trader's own choice on a combo (2026-12-04: "learn from
 // what's cut on each user's preferences and show things they cut are hitting
 // or things they select"): bought, or marked Not for me. Kept for good on the
 // trader's own computer, never sent anywhere: each user learns from their own
-// record only, nothing is pooled (the owner: "we are not sucking data in").
+// record only, nothing is pooled ("we are not sucking data in").
 export type PickAction = 'bought' | 'cut'
 export interface PickedCombo {
   id: string
@@ -43,6 +46,7 @@ export interface PickedCombo {
   priceC?: number
   title: string
   legs: ShownLeg[]
+  system?: 'market_first'
 }
 
 export type Grade = 'won' | 'lost' | 'open'

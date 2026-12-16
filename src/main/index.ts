@@ -27,11 +27,21 @@ import { draftStrategy } from './ai/strategy'
 import { ai, allProviders } from './ai/registry'
 import { accuracy } from './bots/accuracy'
 import { checkPlay } from './bots/review'
-import { Desk } from './bots/desk'
+import { Desk, QUESTIONS_OFF } from './bots/desk'
+import type { AiUses } from '@shared/aicost'
 import type { EngineView } from './bots/desktools'
 import { Supervisor } from './bots/supervisor'
 import { ComboPicker } from './combos/picker'
-import { RELEASES_URL, SUPPORT_EMAIL } from './config'
+import { OpenCombos } from './combos/open'
+import { ComboMaker } from './combos/maker'
+import { RequestLog } from './combos/requestLog'
+import { LineTracker } from './combos/lines'
+import { KalshiStream } from './data/kalshiStream'
+import { SpeedLane } from './speed/lane'
+import { readMakerSettings } from '@shared/maker'
+import { rewardMonths } from '@shared/venuerecord'
+import { readSpeedSettings } from '@shared/speed'
+import { NOVIG_WEB, RELEASES_URL, SUPPORT_EMAIL } from './config'
 import { auth } from './data/auth'
 import { lazyedge } from './data/lazyedge'
 import { notices } from './data/notices'
@@ -42,7 +52,7 @@ import { vault, type SecretName } from './store/vault'
 import type { KalshiVenue } from './venues/kalshi'
 import { NovigClient } from './venues/novig'
 
-// Novig, read only until its trading phases are built (internal/novig-plan.md).
+// Novig, read only until its trading phases are built.
 const novig = new NovigClient()
 
 // The renderer may write these and nothing else. It can never read one back.
@@ -56,6 +66,11 @@ let win: BrowserWindow | null = null
 let supervisor: Supervisor
 let desk: Desk
 let picker: ComboPicker
+let openCombos: OpenCombos
+let maker: ComboMaker | undefined
+let speed: SpeedLane | undefined
+let requestLog: RequestLog | undefined
+let lineTracker: LineTracker | undefined
 
 if (!app.requestSingleInstanceLock()) app.quit()
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus() } })
@@ -70,7 +85,7 @@ function createWindow(): void {
     // paint, and the window shows only once that paint is ready.
     backgroundColor: '#f5f5f7',
     show: false,
-    title: `Lazy Edge Beta ${app.getVersion()}`,
+    title: `LazyEdge Beta ${app.getVersion()}`,
     autoHideMenuBar: true,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -133,7 +148,7 @@ function fromApp(url: string | undefined): boolean {
 // A native confirmation the renderer cannot click for itself, for every step
 // that lets real money move.
 function confirmNative(message: string, detail: string, yes: string): void {
-  const choice = dialog.showMessageBoxSync(win!, { type: 'warning', buttons: [yes, 'Cancel'], defaultId: 1, cancelId: 1, noLink: true, title: 'Lazy Edge', message, detail })
+  const choice = dialog.showMessageBoxSync(win!, { type: 'warning', buttons: [yes, 'Cancel'], defaultId: 1, cancelId: 1, noLink: true, title: 'LazyEdge', message, detail })
   if (choice !== 0) throw new Error('Cancelled.')
 }
 
@@ -186,7 +201,7 @@ async function cashOut(onlyInProfit: boolean, why: string, scope: 'all' | 'live'
 function registerIpc(): void {
   handle('terms:status', () => terms.status())
   handle('terms:accept', (version: string, acknowledged: number) => {
-    confirmNative('Accept the Lazy Edge terms of use?', 'You confirm you have read the terms and every acknowledgement on the screen.', 'Accept')
+    confirmNative('Accept the LazyEdge terms of use?', 'You confirm you have read the terms and every acknowledgement on the screen.', 'Accept')
     terms.accept(String(version), Number(acknowledged))
   })
 
@@ -207,7 +222,7 @@ function registerIpc(): void {
   // cannot click for itself.
   handle('engine:cashOut', async () => {
     const choice = dialog.showMessageBoxSync(win!, {
-      type: 'warning', title: 'Lazy Edge', noLink: true, defaultId: 2, cancelId: 2,
+      type: 'warning', title: 'LazyEdge', noLink: true, defaultId: 2, cancelId: 2,
       buttons: ['Cash out everything', 'Only positions in profit', 'Cancel'],
       message: 'Cash out every open position, across all bots?',
       detail: 'Every bot is switched off and the kill switch goes on, so nothing new is bought and nothing waits on the book. Then each open position, live and paper, is sold now at the best bid, as far as the bid goes. Whatever cannot be sold is held to settlement. Live sales are real orders and cannot be undone.'
@@ -278,6 +293,10 @@ function registerIpc(): void {
     void supervisor.readNovig(true)
     return r
   })
+  // Novig's location check is refreshed by opening Novig in a browser (the
+  // owner, 2026-12-07). The address is fixed here, never taken from the page.
+  handle('novig:openSite', async () => { await shell.openExternal(NOVIG_WEB) })
+  handle('novig:resume', () => supervisor.resumeNovig())
   handle('keys:remove', async (name: SecretName) => {
     if (!WRITABLE_SECRETS.includes(name)) throw new Error(`not a writable secret: ${name}`)
     await vault.remove(name)
@@ -397,6 +416,15 @@ function registerIpc(): void {
   handle('desk:get', () => desk.state())
   handle('desk:ask', () => desk.askNow())
   handle('desk:ai', (on: boolean) => desk.setAi(Boolean(on)))
+  // What the trader lets the AI do (Keys screen): questions, watching,
+  // recaps and the daily limit. Only these four fields are taken.
+  handle('desk:uses', (next: unknown) => {
+    const n = (next ?? {}) as Record<string, unknown>
+    const pick: Partial<AiUses> = {}
+    for (const k of ['questions', 'watch', 'recap'] as const) if (typeof n[k] === 'boolean') pick[k] = n[k] as boolean
+    if (typeof n.capUsd === 'number') pick.capUsd = n.capUsd
+    return desk.setUses(pick)
+  })
   handle('desk:dismiss', (id: string) => desk.mark(String(id), 'dismissed'))
   // ── AI changes: levels of confirmation, and a way back ───────────────
   // Every AI change goes through here. Money, paper or live and venues are
@@ -628,7 +656,7 @@ function registerIpc(): void {
     const files = exportFiles(ledger.tickets(d), ledger.eventsBetween(from, to + 1), settingsStore.bots(), from, to)
     const { canceled, filePaths } = await dialog.showOpenDialog(win!, { title: 'Choose where to save the test data', defaultPath: app.getPath('documents'), properties: ['openDirectory', 'createDirectory'] })
     if (canceled || !filePaths[0]) return null
-    const folder = join(filePaths[0], `Lazy Edge test data ${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}`)
+    const folder = join(filePaths[0], `LazyEdge test data ${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}`)
     mkdirSync(folder, { recursive: true })
     for (const [name, text] of Object.entries(files)) writeFileSync(join(folder, name), text)
     void shell.openPath(folder)
@@ -640,6 +668,7 @@ function registerIpc(): void {
   // With a bot, the AI edits that bot and never its money, name or mode;
   // without one it drafts a new bot, off and in paper. Nothing is saved here.
   handle('bots:draft', async (sentence: string, provider: ProviderId, bot?: unknown) => {
+    if (!desk.uses().questions) throw new Error(QUESTIONS_OFF)
     const guide = await lazyedge.skill().catch(() => '')
     const base = bot === undefined || bot === null ? undefined : BotSettings.parse(bot)
     return draftStrategy(ai(provider), String(sentence), guide, undefined, base)
@@ -647,27 +676,78 @@ function registerIpc(): void {
 
   // Read only: Kalshi's open positions, named from the ledger.
   handle('trades:open', () => supervisor.openTrades())
+  // Kalshi's credits (market maker payouts) by month beside the combo volume
+  // behind them. Read only.
+  handle('kalshi:rewards', async () => rewardMonths(await (supervisor.venues.kalshi as KalshiVenue).credits(), ledger.tickets(400)))
   // The combo picker. The board and a price only read; Buy is live money and
   // goes out only from the trader's own Buy, after the terms.
   const sportOf = (s: unknown): 'NFL' | 'NBA' => (s === 'NBA' ? 'NBA' : 'NFL')
   const budgetOf = (v: unknown): number => Math.max(0, Math.min(Number(v) || 0, settingsStore.account().accountMaxOpenExposureUsd))
-  handle('combos:board', (sport: string, force?: boolean, mode?: string, limit?: number) => picker.board(sportOf(sport), Boolean(force), mode === 'all' ? 'all' : 'rules', Math.max(1, Math.min(Number(limit) || 12, 60))))
+  const riskOf = (r: unknown): 'low' | 'medium' | 'high' => (r === 'medium' || r === 'high' ? r : 'low')
+  handle('combos:board', (sport: string, force?: boolean, mode?: string, limit?: number, kind?: string, risk?: string) => picker.board(sportOf(sport), Boolean(force), mode === 'all' ? 'all' : 'rules', Math.max(1, Math.min(Number(limit) || 12, 60)), kind === 'moneyline' || kind === 'spread' || kind === 'both' ? kind : 'props', riskOf(risk)))
   // Not for me: hides one combo for three days. Reads and writes nothing else.
   handle('combos:dismiss', (id: string) => picker.dismiss(String(id)))
   // Read only: how every combo shown did, graded from Kalshi's public results.
   handle('combos:track', (days?: number) => picker.track.score(Math.max(1, Math.min(Number(days) || 30, 365))))
-  handle('combos:addLeg', (id: string) => picker.addLeg(String(id)))
+  // Open combos during the game: lock in on the last leg, cash out to a maker.
+  handle('combos:open', () => openCombos.list())
+  handle('combos:hedge', (contract: string) => {
+    confirmNative('Buy the lock in hedge?', 'A live order on Kalshi for the last leg\'s other side, at the price shown or not at all.', 'Buy the hedge')
+    return openCombos.hedge(String(contract))
+  })
+  handle('combos:cashOutQuote', (contract: string) => openCombos.cashOutQuote(String(contract)))
+  handle('combos:cashOut', (contract: string) => openCombos.cashOut(String(contract)))
+  handle('combos:cashOutRelease', (contract: string) => openCombos.release(String(contract)))
+  // The combo maker: off at every start, on only by the trader's switch.
+  handle('maker:state', () => maker!.state())
+  handle('maker:start', () => {
+    terms.require()
+    const s = maker!.settings()
+    confirmNative('Quote combos live?', `The app answers other traders' combo requests from your Kalshi account and confirms taken quotes by itself: ${s.marginC}c margin, at most $${s.maxFillUsd} a fill, $${s.maxOpenUsd} open, $${s.maxGameUsd} a game.`, 'Quote live')
+    return maker!.start()
+  })
+  handle('maker:stop', () => maker!.stop())
+  handle('maker:saveSettings', (v: unknown) => {
+    const was = maker!.settings()
+    const next = readMakerSettings(v)
+    if (next.maxFillUsd > was.maxFillUsd || next.maxOpenUsd > was.maxOpenUsd || next.maxGameUsd > was.maxGameUsd || Math.min(next.marginC, ...next.testMarginsC) < Math.min(was.marginC, ...was.testMarginsC) || next.extraPerLegC < was.extraPerLegC || next.minLegs < was.minLegs || (next.sameGamePairs && !was.sameGamePairs) || (next.differentGames && !was.differentGames) || (next.bigParlays && !was.bigParlays) || next.bigMaxLegs > was.bigMaxLegs || next.bigMarginPct < was.bigMarginPct) {
+      confirmNative('Loosen the maker\'s limits?', `$${next.maxFillUsd} a fill, $${next.maxOpenUsd} open, $${next.maxGameUsd} a game, ${next.testMarginsC.length ? `test margins ${next.testMarginsC.join(', ')}c` : `${next.marginC}c margin`} after the fee, plus ${next.extraPerLegC}c a leg past two.`, 'Save')
+    }
+    maker!.saveSettings(next)
+    return maker!.state()
+  })
+  // The speed lane: the tracker reads; the lane buys only once switched on.
+  handle('speed:live', () => speed?.isLaneOn() ?? false)
+  handle('speed:state', (days?: number) => { speed!.startTracking(); return speed!.state(Math.max(1, Math.min(Number(days) || 7, 60))) })
+  handle('speed:laneOn', () => {
+    terms.require()
+    const s = speed!.settings()
+    confirmNative('Turn the fast lane on?', `It buys decided prop rungs live on Kalshi by itself: at ${s.maxPriceC}c or less, $${s.usdPerPlay} a play, $${s.maxNightUsd} a night.`, 'Buy live')
+    return speed!.laneStart()
+  })
+  handle('speed:laneOff', () => speed!.laneStop())
+  handle('speed:save', (v: unknown) => {
+    const was = speed!.settings()
+    const next = readSpeedSettings(v)
+    if (next.maxPriceC > was.maxPriceC || next.usdPerPlay > was.usdPerPlay || next.maxNightUsd > was.maxNightUsd || next.confirmReads < was.confirmReads || (next.nfl && !was.nfl) || (next.nba && !was.nba)) {
+      confirmNative('Loosen the fast lane\'s limits?', `${next.maxPriceC}c or less, $${next.usdPerPlay} a play, $${next.maxNightUsd} a night, ${next.confirmReads} feed reads.`, 'Save')
+    }
+    speed!.saveSettings(next)
+    return speed!.state()
+  })
+  handle('combos:addLeg', (id: string, risk?: string) => picker.addLeg(String(id), riskOf(risk)))
   handle('combos:price', (id: string, budgetUsd: number) => picker.price(String(id), budgetOf(budgetUsd)))
   handle('combos:release', (id: string) => picker.release(String(id)))
-  handle('combos:buy', (ids: unknown, budgetUsd: number) => {
+  handle('combos:buy', (ids: unknown, budgetUsd: number, anywayIds?: unknown) => {
     terms.require()
     const list = (Array.isArray(ids) ? ids : []).map(String).slice(0, 12)
+    const anyway = new Set((Array.isArray(anywayIds) ? anywayIds : []).map(String).filter((id) => list.includes(id)))
     // Real money, so the main process confirms it from its own held quotes,
     // as every other live action here does; the page's panel is not enough.
-    const { lines, totalUsd, snapshot } = picker.heldSummary(list)
+    const { lines, totalUsd, snapshot } = picker.heldSummary(list, anyway)
     confirmNative(`Buy ${list.length} ${list.length === 1 ? 'combo' : 'combos'} with real money on Kalshi, about $${totalUsd.toFixed(2)}?`,
       `${lines.map((l) => `• ${l}`).join('\n')}\n\nEach quote is taken exactly as shown. A combo is held until it settles.`, 'Buy')
-    return picker.buy(list, budgetOf(budgetUsd), snapshot)
+    return picker.buy(list, budgetOf(budgetUsd), snapshot, anyway)
   })
   handle('ledger:tickets',(days?: number) => ledger.tickets(Math.min(Number(days) || 7, 3650)))
   handle('accuracy:get', () => accuracy.state())
@@ -737,16 +817,41 @@ app.whenReady().then(async () => {
   // After the dry run move, so a bot it put back in paper takes the update.
   const starters = settingsStore.refreshStarters()
   for (const b of starters.updated) note(b.id, `${b.name}: took this version's starter settings; the old settings are kept and can be put back on the Bots screen.`)
+  // After the starters, so a starter update cannot turn threes back on.
+  const threes = settingsStore.migrateThrees()
+  if (threes.length) note(null, `Threes made props are new. So no bot starts trading them unasked, threes over and under are switched off on all ${threes.length} bots; untick them under Prop sides switched off on a bot that should trade threes.`)
   try {
     await vault.init()
   } catch (err) {
     // No safe place for keys means no keys at all, never a weaker fallback.
-    dialog.showErrorBox('Lazy Edge cannot start', `${(err as Error).message}. The app will not store keys without Windows encryption.`)
+    dialog.showErrorBox('LazyEdge cannot start', `${(err as Error).message}. The app will not store keys without Windows encryption.`)
     app.exit(1)
     return
   }
   supervisor = new Supervisor()
   picker = new ComboPicker(supervisor)
+  openCombos = new OpenCombos(supervisor)
+  // One Kalshi websocket for live prices, combo requests and taken quotes,
+  // shared by the maker and the speed lane.
+  const stream = new KalshiStream(() => supervisor.venues.kalshi as KalshiVenue)
+  supervisor.setStream(stream)
+  maker = new ComboMaker(supervisor, picker, stream, () => send('maker', maker!.state()))
+  // The speed lane's tracker runs whenever there is a Kalshi key; its buys
+  // only by the trader's switch.
+  let speedSentAt = 0
+  speed = new SpeedLane(supervisor, stream, () => {
+    if (Date.now() - speedSentAt < 1000) return
+    speedSentAt = Date.now()
+    send('speed', speed!.state(1))
+  })
+  speed.startTracking()
+  // Every NFL and NBA combo request, written down for grading after the games.
+  requestLog = new RequestLog(stream, () => supervisor.venues.kalshi as KalshiVenue)
+  requestLog.start()
+  picker.crowdOf = (legs) => requestLog?.crowd(legs) ?? null
+  // Every prop line before the games, for scripts/lines.cjs to grade.
+  lineTracker = new LineTracker(() => supervisor.venues.kalshi as KalshiVenue, (legs) => requestLog?.crowd(legs) ?? null)
+  lineTracker.start()
   desk = new Desk(() => supervisor.state.board, () => supervisor.state.verdicts, () => ({
     account: () => settingsStore.account(),
     engine: () => {
@@ -762,15 +867,24 @@ app.whenReady().then(async () => {
     if (supervisor.state.running) desk.tick()
   })
   supervisor.on('ticket', (t) => send('ticket', t))
+  // Novig turned down a live order for the location check: say so even with
+  // the window hidden. Clicking opens Novig, which refreshes the check.
+  supervisor.on('novigPaused', () => {
+    send('state', supervisor.publicState())
+    if (!Notification.isSupported()) return
+    const n = new Notification({ title: 'Novig needs your location', body: 'Novig turned down a live order because its location check ran out. Live bots use Kalshi for now. Click to open Novig in your browser, then press Try Novig again on Home.' })
+    n.on('click', () => { void shell.openExternal(NOVIG_WEB); win?.show() })
+    n.show()
+  })
   // The day profit lock fired: the same cash out as the button, and the user
   // is told even if the window is behind something else.
   supervisor.on('profitLock', (why: string) => {
     void cashOut(false, `by the day profit lock: ${why}`, settingsStore.account().profitLock.watch).then((r) => {
       send('cashOut', { ...r, why })
-      if (Notification.isSupported()) new Notification({ title: 'Lazy Edge cashed out', body: `Day profit lock: ${why}. Sold ${r.contracts} contracts, ${r.pnlUsd >= 0 ? '+' : '-'}$${Math.abs(r.pnlUsd).toFixed(2)} after fees. Its bots are off; switch them back on when you are ready.`.slice(0, 250) }).show()
+      if (Notification.isSupported()) new Notification({ title: 'LazyEdge cashed out', body: `Day profit lock: ${why}. Sold ${r.contracts} contracts, ${r.pnlUsd >= 0 ? '+' : '-'}$${Math.abs(r.pnlUsd).toFixed(2)} after fees. Its bots are off; switch them back on when you are ready.`.slice(0, 250) }).show()
     }).catch((err) => {
       note(null, `Day profit lock could not cash out: ${(err as Error).message}`)
-      if (Notification.isSupported()) new Notification({ title: 'Lazy Edge profit lock', body: `It fired but could not cash out: ${(err as Error).message}`.slice(0, 250) }).show()
+      if (Notification.isSupported()) new Notification({ title: 'LazyEdge profit lock', body: `It fired but could not cash out: ${(err as Error).message}`.slice(0, 250) }).show()
     })
   })
   // No menu in a packaged build, so no DevTools shortcut.
@@ -797,7 +911,7 @@ app.whenReady().then(async () => {
         if (asked.has(info.version)) return
         asked.add(info.version)
         const { response } = await dialog.showMessageBox(win!, {
-          type: 'info', title: 'Lazy Edge', buttons: ['Download', 'Later'], defaultId: 0, cancelId: 1, noLink: true,
+          type: 'info', title: 'LazyEdge', buttons: ['Download', 'Later'], defaultId: 0, cancelId: 1, noLink: true,
           message: `Version ${info.version} is available.`,
           detail: `You have ${app.getVersion()}. Download opens the release page in your browser; run the new file and your bots, ledger and keys carry over. This version keeps working until you do.`
         })
@@ -813,5 +927,9 @@ app.whenReady().then(async () => {
 // Closing the window stops trading (decision 14).
 app.on('window-all-closed', () => {
   supervisor?.stop()
-  app.quit()
+  requestLog?.stop()
+  lineTracker?.stop()
+  // Quotes left on Kalshi could be taken with nobody here to confirm them.
+  const done = maker ? maker.stop('the app closed').catch(() => undefined) : Promise.resolve()
+  void Promise.race([done, new Promise((r) => setTimeout(r, 4000))]).then(() => app.quit())
 })

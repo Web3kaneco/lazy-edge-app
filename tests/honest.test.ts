@@ -6,7 +6,7 @@ import type { SettledLike } from '../src/shared/results'
 import { comebackOf, nbaLiveEdges } from '../src/main/data/normalize'
 import { preGates, type GateContext } from '../src/main/rules/gates'
 
-// The owner, 2026-11-21: chasing the edge keeps buying the losing side, because
+// 2026-11-21: chasing the edge keeps buying the losing side, because
 // a model hopeful about comebacks makes the trailing team look underpriced.
 // Made up: AAA at BBB, BBB at home.
 const play = (over: Partial<Signal> = {}): Signal => ({
@@ -92,7 +92,7 @@ describe('the comeback record from the NBA feed', () => {
     comeback_win_prob: 0.18, comeback_trailing_team: 'AAA', comeback_deficit: 9, comeback_bucket: 'Q4_LATE', comeback_tier: 'BLEND'
   }
   it('reads it onto the play, and nothing outside its window', () => {
-    expect(comebackOf(row)).toEqual({ winP: 0.18, trailingHome: false, deficit: 9, bucket: 'Q4_LATE' })
+    expect(comebackOf(row)).toEqual({ winP: 0.18, trailingHome: false, deficit: 9, bucket: 'Q4_LATE', coverP: null, tier: 'BLEND' })
     expect(comebackOf({ ...row, comeback_win_prob: null })).toBeNull()
     expect(nbaLiveEdges([row], 0).signals[0]!.comeback).toMatchObject({ winP: 0.18, trailingHome: false })
   })

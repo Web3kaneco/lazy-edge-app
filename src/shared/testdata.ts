@@ -114,7 +114,7 @@ export function summaryText(tickets: TestTicket[], events: TestEvent[], bots: Bo
   const out: string[] = []
   const placed = tickets.filter(traded)
   const { overall, dimensions, recommendations } = analyze(placed)
-  out.push('Lazy Edge paper test data', `From ${iso(from)} to ${iso(to)}`, '')
+  out.push('LazyEdge paper test data', `From ${iso(from)} to ${iso(to)}`, '')
   out.push(`${placed.length} trades placed, ${tickets.length - placed.length} paper orders the book did not fill.`)
   out.push(`Settled: ${seg(overall)}.`)
   const open = placed.filter((t) => t.pnlUsd === null).length

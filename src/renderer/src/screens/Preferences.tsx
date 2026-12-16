@@ -1,4 +1,4 @@
-import { setPrefs, usePrefs, type Prefs, type Theme } from '../prefs'
+import { setPrefs, usePrefs, type Prefs } from '../prefs'
 import { Toggle } from '../ui'
 
 // How the app looks and opens, on this computer only. Nothing here changes
@@ -17,10 +17,6 @@ export function Preferences() {
       <div className="pref-group">
         <h2>Appearance</h2>
         <div className="pref">
-          <div className="text"><b>Theme</b><span>Light, dark, or the same as Windows. The moon and sun in the top bar switch it too.</span></div>
-          {choice('theme', [{ v: 'light' as Theme, label: 'Light' }, { v: 'dark' as Theme, label: 'Dark' }, { v: 'system' as Theme, label: 'Match Windows' }])}
-        </div>
-        <div className="pref">
           <div className="text"><b>Text size</b><span>Larger makes every screen easier to read, with less on it at once.</span></div>
           {choice('textSize', [{ v: 'standard', label: 'Standard' }, { v: 'large', label: 'Larger' }])}
         </div>
@@ -31,6 +27,14 @@ export function Preferences() {
         <div className="pref">
           <div className="text"><b>Show every setting</b><span>Opens Advanced on every bot, so all of its settings are in view. Off keeps each bot to its few main controls, with the rest one tap away.</span></div>
           <Toggle on={p.advancedOpen} onChange={(v) => setPrefs({ advancedOpen: v })} />
+        </div>
+      </div>
+
+      <div className="pref-group">
+        <h2>Menu</h2>
+        <div className="pref" data-tour="advanced-screens">
+          <div className="text"><b>Show advanced screens</b><span>Adds Speed to the menu: the lag tracker that times Kalshi's prop prices against the box score, and its fast lane. Off only hides the screen; while the fast lane is buying, Speed stays in the menu.</span></div>
+          <Toggle on={p.advancedScreens} onChange={(v) => setPrefs({ advancedScreens: v })} />
         </div>
       </div>
 

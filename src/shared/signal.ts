@@ -67,7 +67,7 @@ export interface Signal {
   // at all (2026-11-17). Only a bot that buys our pick reads it.
   pickOnly?: boolean
   // In play, whether our pick differs from our last pregame call, held at the
-  // tip (API #981, pick_changed). Null when the feed does not say.
+  // tip (the API's pick_changed). Null when the feed does not say.
   pickChanged?: boolean | null
   // A player prop: its line, what the player had when it was priced, the
   // side, and his team's points ahead (negative behind) when known.
@@ -77,7 +77,7 @@ export interface Signal {
   // its poller last wrote his box line (updated_at), pricedAt when c2 worked
   // out his chance (c2_priced_at), both epoch ms; liveModel c2 or formula;
   // minutes his minutes so far. Missing or null when the feed gives none.
-  prop?: { line: number; soFar: number | null; over: boolean; teamLead: number | null; rank?: number | null; player?: string; stat?: 'pts' | 'reb' | 'ast'; statsAt?: number | null; pricedAt?: number | null; liveModel?: string | null; minutes?: number | null }
+  prop?: { line: number; soFar: number | null; over: boolean; teamLead: number | null; rank?: number | null; player?: string; stat?: 'pts' | 'reb' | 'ast' | '3pm'; statsAt?: number | null; pricedAt?: number | null; liveModel?: string | null; minutes?: number | null; mean?: number | null; estFrom?: number | null; rungs?: { line: number; pOver: number; ticker?: string }[] | null; exactRung?: boolean }
   // What happened just before the play (shared/trail.ts), set on the live
   // requote. Recorded only; no gate reads it.
   trail?: Trail
@@ -88,7 +88,16 @@ export interface Signal {
   honestNotes?: string[]
   // When the game starts, ms; null or missing when the feed does not say.
   startsAt?: number | null
-  comeback?: { winP: number; trailingHome: boolean; deficit: number | null; bucket: string | null }
+  comeback?: { winP: number; trailingHome: boolean; deficit: number | null; bucket: string | null; coverP?: number | null; tier?: string | null }
+  // The feed's momentum (2026-12-12): how strong a run is going on, not
+  // whose. NEUTRAL, HIGH_VOLATILITY, BLEED_OUT or FLASH_CRASH, from the
+  // engine's scoring burst factor, and edge_velocity, the edge's last change.
+  momentum?: { state: string | null; velocity: number | null }
+  // A comeback run play (2026-12-12): the trailing team's moneyline, for a
+  // bot set to buy runs (entry.run) and for no other bot. runPts is how many
+  // points of the deficit the trailing team has cut in the last 3 minutes.
+  runOnly?: boolean
+  runPts?: number | null
 }
 
 // Whether a signal is our pick: our number has the contract it buys paying
@@ -145,7 +154,7 @@ export interface PlayTags {
   teamWinP?: number | null
   // From 0.9.2, on our pick in play: whether it changed from the pregame call.
   pickChanged?: boolean | null
-  // From 0.9.2, where the play was (the owner, 2026-11-21: "where was the play,
+  // From 0.9.2, where the play was (2026-11-21: "where was the play,
   // can the AI know that"): game seconds left when bought, the market's price
   // on the side bought, and for a prop its line, the player's total so far,
   // over or under, and his team's score.
@@ -156,12 +165,24 @@ export interface PlayTags {
   propOver?: boolean | null
   propTeamLead?: number | null
   propRank?: number | null
+  // From 0.10.0-beta.16: a prop bought on a rung near even, its chance
+  // estimated from the feed's line here (shared/proprungs.ts). Missing on a
+  // prop bought at the feed's own line.
+  propFrom?: number | null
+  // True when that rung's chance came from the feed's own ladder rather than
+  // the estimate.
+  propExact?: boolean
   // From 0.9.2: the feed's own chance when the honest chance was lower. ourP
   // is then the honest one the trade was taken on.
   rawP?: number | null
   // From 2026-11-24: Kalshi's move, the edge's age, the player's count and
   // the feed's times just before the play (shared/trail.ts).
   trail?: Trail
+  // From 2026-12-12, on NBA plays from the third quarter with a team down 5+:
+  // the backed team's deficit (negative when it leads), the measured chance
+  // the trailing team gets back within 3 and wins, the feed's momentum, and
+  // the points cut in the last 3 minutes on a comeback run play.
+  run?: { down: number | null; coverP: number | null; winP: number | null; tier: string | null; momentum: string | null; velocity: number | null; runPts?: number | null }
 }
 
 export function playTags(s: Signal): PlayTags {
@@ -173,9 +194,10 @@ export function playTags(s: Signal): PlayTags {
     ...(s.pickChanged === undefined ? {} : { pickChanged: s.pickChanged }),
     secondsLeft: s.phase === 'live' ? s.clock?.secondsRemaining ?? null : null,
     marketP: s.marketP,
-    ...(s.prop ? { propLine: s.prop.line, propSoFar: s.prop.soFar, propOver: s.prop.over, propTeamLead: s.prop.teamLead, propRank: s.prop.rank ?? null } : {}),
+    ...(s.prop ? { propLine: s.prop.line, propSoFar: s.prop.soFar, propOver: s.prop.over, propTeamLead: s.prop.teamLead, propRank: s.prop.rank ?? null, ...(s.prop.estFrom != null ? { propFrom: s.prop.estFrom, ...(s.prop.exactRung ? { propExact: true } : {}) } : {}) } : {}),
     ...(s.rawP != null && s.rawP !== s.ourP ? { rawP: s.rawP } : {}),
-    ...(s.trail ? { trail: s.trail } : {})
+    ...(s.trail ? { trail: s.trail } : {}),
+    ...(s.comeback || s.runOnly ? { run: { down: s.team?.lead == null ? null : -s.team.lead, coverP: s.comeback?.coverP ?? null, winP: s.comeback?.winP ?? null, tier: s.comeback?.tier ?? null, momentum: s.momentum?.state ?? null, velocity: s.momentum?.velocity ?? null, ...(s.runOnly ? { runPts: s.runPts ?? null } : {}) } } : {})
   }
 }
 

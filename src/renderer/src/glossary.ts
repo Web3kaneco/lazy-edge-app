@@ -28,7 +28,7 @@ export const labelName = (code: string): string => (LABEL_NAMES as Record<string
 export const GLOSSARY: Section[] = [
   {
     title: 'How a bot works',
-    intro: 'A bot is a list of settings. Every cycle the engine reads the Lazy Edge board, rereads the live price for each play the bot covers, and runs it through the checks below in order. The first check that fails stops the trade and is written down with its reason. A play that passes every check is placed. Nothing else decides.',
+    intro: 'A bot is a list of settings. Every cycle the engine reads the LazyEdge board, rereads the live price for each play the bot covers, and runs it through the checks below in order. The first check that fails stops the trade and is written down with its reason. A play that passes every check is placed. Nothing else decides.',
     terms: [
       t('Paper', 'Trades a local practice ledger against the real order books. No money moves. Paper results show what your settings would have done at prices that really existed. A paper bot never stops for its daily trade count or loss stop, so a test runs the whole night.'),
       t('Live', 'Sends real orders with your money to the venues you have a key for. The bot\'s mode is the only switch: pick Live and it trades, and only the kill switch stops it. A live bot that cannot trade, with no key or no balance, says so in red.'),
@@ -65,19 +65,19 @@ export const GLOSSARY: Section[] = [
       t('MONEYLINE', 'Which team wins the game.'),
       t('SPREAD', 'Whether a team wins by more than a number of points, for example "Kansas City wins by over 3.5".'),
       t('TOTAL', 'Whether both teams together score over or under a number of points.'),
-      t('TEAM_TOTAL', 'Whether one team scores over or under a number. Not yet graded by Lazy Edge, so it is off by default.'),
-      t('PROP', 'A player stat. NBA props are points, rebounds and assists over or under a line, before the tip and in game; NFL props such as passing yards come with the live plays. Not yet graded by Lazy Edge.'),
-      t('COMBO', 'Ties plays the bot would take on its own into one Kalshi combo, one leg per game, and buys it when our chance that every leg hits beats the price. Our chance is the legs\' chances multiplied, which is fair across different games; same game combos wait for Lazy Edge\'s parlay pricing. Combos have no order book, so each is priced by asking Kalshi\'s market makers for a quote. A quote that does not add up against what the legs cost one by one is refused.'),
+      t('TEAM_TOTAL', 'Whether one team scores over or under a number. Not yet graded by LazyEdge, so it is off by default.'),
+      t('PROP', 'A player stat. NBA props are points, rebounds, assists and threes made over or under a line, before the tip and in game; NFL props such as passing yards come with the live plays. Not yet graded by LazyEdge.'),
+      t('COMBO', 'Ties plays the bot would take on its own into one Kalshi combo, one leg per game, and buys it when our chance that every leg hits beats the price. Our chance is the legs\' chances multiplied, which is fair across different games; same game combos wait for LazyEdge\'s parlay pricing. Combos have no order book, so each is priced by asking Kalshi\'s market makers for a quote. A quote that does not add up against what the legs cost one by one is refused.'),
       t('Combos only', 'The bot uses the plays it approves only as combo legs and never buys them alone.'),
       t('Quarters','In game plays trade only in the quarters you tick, so you choose the quarter a bot starts in. Untick Q1 to start in the second quarter. Pregame plays are not affected, and overtime follows No entries in overtime.'),
       t('Phase','Pregame trades only before kickoff or tip: once a game starts, or its start cannot be read, its plays count as live. Live trades during the game, which includes NFL hot plays and NBA live edges. Both does both.'),
-      t('Hot play', 'A live NFL edge that met Lazy Edge\'s hot plays rule during a game. Bots set to Live or Both phase can trade them.'),
+      t('Hot play', 'A live NFL edge that met LazyEdge\'s hot plays rule during a game. Bots set to Live or Both phase can trade them.'),
       t('Labels', 'Every play arrives with a label saying why it is on the board. A bot trades only the labels switched on. Nearly every NBA play, moneylines, picks, props and the best spread line, arrives as Priced under our number, so an NBA bot needs that one on. The API and the export use the short codes shown in each tip.'),
       t(LABEL_NAMES.PRICE_GAP, 'Our chance that the contract pays is above its price. Nearly every play carries it: every NBA moneyline, pick, prop and best spread line, NFL board rows and live plays, and MLB edges, so switching it off stops almost everything. How big the gap must be is set by Minimum edge, or by Our chance above the price on a bot that buys our pick. On the NFL board the API gives it only to a gap of 3 or more points on a tight quote. Code PRICE_GAP.'),
-      t(LABEL_NAMES.MEASURED, 'A situation Lazy Edge has tracked in graded results and found the market slow to price, such as the market under reacting after an NFL turnover. Comes with NFL live plays and MLB totals. Code MEASURED.'),
+      t(LABEL_NAMES.MEASURED, 'A situation LazyEdge has tracked in graded results and found the market slow to price, such as the market under reacting after an NFL turnover. Comes with NFL live plays and MLB totals. Code MEASURED.'),
       t(LABEL_NAMES.LEAN, 'Our number and the market differ, but by less than a price gap. NFL board rows and MLB totals outside the measured pattern. Code LEAN.'),
       t(LABEL_NAMES.RATING_Q, 'Our number and the consensus of eleven sportsbooks disagree by 5 or more total points or 4 or more spread points. A disagreement with the books rather than a price on a venue, so most of these rows have nothing to buy. NFL board only. Code RATING_Q.'),
-      t(LABEL_NAMES.ROLE_Q, 'Lazy Edge and the venue disagree on how much a player will play, a depth chart question. NFL board only. Code ROLE_Q.'),
+      t(LABEL_NAMES.ROLE_Q, 'LazyEdge and the venue disagree on how much a player will play, a depth chart question. NFL board only. Code ROLE_Q.'),
       t(LABEL_NAMES.TAIL_RUNG, 'An NBA spread line away from the best one. Each game\'s spread ladder has one best line, which arrives as Priced under our number; every other line arrives as this. Code TAIL_RUNG.'),
       t('Too thin, already priced in, no price', 'Shown by the API but never ranked, and no bot can trade them: the book is too thin to trade (ILLIQUID), the market has already priced in the player\'s role (ROLE_PRICED), or there is no price to buy at (UNPRICED).'),
       t('Venues', 'Where the bot prices and trades, among the venues you have saved a key for. A venue with no key is greyed out; with one key, that venue is always used. When both have the contract, the best price after fees wins. A live bot skips a venue that has no usable balance.')
@@ -94,9 +94,9 @@ export const GLOSSARY: Section[] = [
       t('Edge haircut', 'Shrinks our claimed edge before the EV check, because measured results showed models are overconfident. 0.5 counts half the edge; 1.0 trusts it fully.'),
       t('Maximum price age', 'A price older than this many seconds is treated as stale and never traded on.'),
       t('Price band', 'Only buy contracts priced between these two numbers, in cents. Very cheap and very expensive contracts are where small model errors cost the most.'),
-      t('Require a game event trigger', 'Only take hot plays that Lazy Edge tied to a game event in its reasons. Pregame rows never carry one, so this limits the bot to live plays.'),
-      t('Measured edges only', 'Only take plays marked measured, the kinds of edge Lazy Edge has checked against real results.'),
-      t('Minimum chance to hit', 'The lowest chance, by Lazy Edge\'s number, that the contract bought pays out, set before the game and for each quarter. A player prop at 74% passes a 72% minimum in the second quarter and is skipped at an 80% minimum in the fourth. 0 means no minimum. Overtime uses the fourth quarter\'s.'),
+      t('Require a game event trigger', 'Only take hot plays that LazyEdge tied to a game event in its reasons. Pregame rows never carry one, so this limits the bot to live plays.'),
+      t('Measured edges only', 'Only take plays marked measured, the kinds of edge LazyEdge has checked against real results.'),
+      t('Minimum chance to hit', 'The lowest chance, by LazyEdge\'s number, that the contract bought pays out, set before the game and for each quarter. A player prop at 74% passes a 72% minimum in the second quarter and is skipped at an 80% minimum in the fourth. 0 means no minimum. Overtime uses the fourth quarter\'s.'),
       t('Most points behind', 'For moneyline and spread plays during a game: the most points the team the bot would back may be behind, set for each quarter. 10 in the fourth means a team down 11 with six minutes left is skipped, however good its price looks. A spread play on the NO side backs the other team. Empty means no limit, and 0 means never a team that is behind. It reads the live score, which only NBA plays carry for now, so other sports are not limited by it; with a limit set, an NBA play whose score cannot be read is skipped.'),
       t('Favorites only', 'For moneyline and spread plays: only back the team the market prices at 50% or more to win the game. A trailing or long shot team can carry a real edge and still lose most nights; this keeps the bot on the side more likely to win.')
     ]
@@ -124,6 +124,26 @@ export const GLOSSARY: Section[] = [
       t('No entries in overtime', 'No new trades once a game goes to overtime.'),
       t('One position per market', 'The bot holds at most one position in any one contract, on either side, however old the position is.'),
       t('Never bet against itself', 'The bot never takes a trade that bets against one it already holds on the same game: the other team to win, the other side of the same line, or a line that contradicts it. Bets that agree, such as a team to win and to cover, are still allowed.')
+    ]
+  },
+  {
+    title: 'Comeback runs, adds and waiting bids',
+    intro: 'Three newer ways a bot can buy. Each is off until you switch it on, and each still meets every other setting on the bot.',
+    terms: [
+      t('Comeback runs', 'Turns the bot into a comeback bot: it buys only the team that is behind, in the third and fourth quarters, when the deficit is inside the range you set and teams in that spot have come back to within 3 points often enough. Switching it on sets the bot to NBA moneylines in game and its exit to Sell on the run. No other play reaches a comeback bot.'),
+      t('Down at least', 'The fewest points the team may be behind when the bot buys. Empty means no floor.'),
+      t('Down at most', 'The most points the team may be behind when the bot buys. A bigger deficit is skipped.'),
+      t('Gets back within 3', 'How often teams in the same spot, the same deficit with the same time left, got back to within 3 points, measured over past games. The bot buys only at this percent or more.'),
+      t('Points cut lately', 'Waits for a run to start: buys only once the trailing team has cut the lead by this many points in the last 3 minutes. Empty buys without waiting for a run.'),
+      t('One add to a team it holds', 'Lets the bot buy a contract it already holds once more on the same game, in game, when the price is low and our number still sits well above it. Off by default. Every other play on the game still meets One position per market and One entry a game.'),
+      t('Adds only in', 'The quarters an add may come in. A quarter the bot does not trade at all can never take an add.'),
+      t('Adds only at or under', 'The most an add may pay, in cents. Adds on cheaper prices have held up better than adds near the top of the range.'),
+      t('Our chance above the price, adds', 'How far our chance must sit above the price, in points, before the bot adds. Set it at or above the bot\'s usual minimum edge.'),
+      t('Most an add may cost', 'The most one add may spend, in dollars. It also counts toward the bot\'s daily limits.'),
+      t('How it buys', 'Take the ask buys at once at the best price offered. Bid at our value places a buy below an overpriced ask and waits for the price to come down. Bid under the ask first places a buy a cent or two under a good ask, waits, and takes the ask if it did not fill and the play still passes. Waiting orders pay a lower fee but fill most often when the price is falling for a reason. Kalshi only.'),
+      t('Bid waits', 'How long a waiting bid stays on the book, in seconds, before the bot cancels it or, for Bid under the ask first, takes the ask instead. A pregame bid never waits past the start.'),
+      t('Bid under the ask by', 'How many cents under the ask the waiting bid goes, from 1 to 5. One cent fills most often; more saves more when it fills and fills less.'),
+      t('Prop sides switched off', 'A ticked stat and side is never bought by this bot. 3PM is threes made. Bots made before threes arrived start with both threes sides ticked, so none trades threes until you untick them.')
     ]
   }
 ]

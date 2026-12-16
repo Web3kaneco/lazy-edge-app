@@ -1,3 +1,5 @@
+import { EDGE_CLASS, edgeGrade, missingEdgeWhy, THIN_UNDER_PP } from '@shared/edgegrade'
+import { laneName, phaseName } from '@shared/gatewords'
 import { useMemo, useState } from 'react'
 import type { BotVerdict, Signal } from '@shared/signal'
 import { playRisk, playRiskLine, playRiskShort } from '@shared/risk'
@@ -90,7 +92,7 @@ export function Board({ engine }: { engine: EngineState | null }) {
   return (
     <>
       <h1>Board</h1>
-      <p className="lede">Every play Lazy Edge published, grouped by game, with what each of your bots would do with it. Bots that are switched off are checked too, so you can see what a bot would take before you turn it on.</p>
+      <p className="lede">Every play LazyEdge published, grouped by game, with what each of your bots would do with it. Bots that are switched off are checked too, so you can see what a bot would take before you turn it on.</p>
 
       <div className="filters">
         <div className="group">
@@ -151,7 +153,7 @@ function GameCard({ game: g, verdicts }: { game: Game; verdicts: Record<string, 
             <button className="btn ghost small" onClick={() => setOpenInfo(!openInfo)}>
               {openInfo ? 'Hide' : 'Show'} {g.info.length} info {g.info.length === 1 ? 'row' : 'rows'}
             </button>
-            <Tip text="Rows Lazy Edge publishes for context with no contract a bot can buy, such as a team side the market map does not name." />
+            <Tip text="Rows LazyEdge publishes for context with no contract a bot can buy, such as a team side the market map does not name." />
           </div>
           {openInfo && g.info.map((s) => <Play key={s.key} s={s} game={g.name} verdicts={[]} info />)}
         </>
@@ -176,9 +178,9 @@ function Play({ s, game, verdicts, info }: { s: Signal; game: string; verdicts: 
         {risk && <div className={`why small ${risk.evC < 0 ? 'bad' : 'muted'} has-tip`} data-tip={playRiskLine(risk)}>{playRiskShort(risk)}</div>}
         <div className="tags">
           {s.hot && <span className="pill hot has-tip" data-tip={tip('Hot play')}>Hot</span>}
-          <span className="pill lane has-tip" data-tip={tip(s.lane)}>{s.lane}</span>
+          <span className="pill lane has-tip" data-tip={tip(s.lane)}>{laneName(s.lane)}</span>
           <span className="pill has-tip" data-tip={tip(s.label) || undefined}>{labelName(s.label)}</span>
-          <span className="pill">{s.phase}</span>
+          <span className="pill">{phaseName(s.phase)}</span>
         </div>
         {!info && (
           <div className="verdicts">
@@ -186,9 +188,11 @@ function Play({ s, game, verdicts, info }: { s: Signal; game: string; verdicts: 
           </div>
         )}
       </div>
-      <div className="n"><small>{lowered ? 'Honest' : 'Ours'}<Tip text="The chance every bot check reads. It starts as our number and is only ever lowered: by how often teams in the same spot really came back, and by how your own plays like it have done. The edge is measured on it." /></small>{pct(s.ourP)}{lowered && <span className="small muted" style={{ display: 'block', fontSize: 11 }}>ours {pct(s.rawP ?? null)}</span>}</div>
-      <div className="n"><small>{ask !== null ? 'Ask' : 'Market'}</small>{ask !== null ? `${Math.round(ask * 100)}c` : pct(s.marketP)}</div>
-      <div className="n"><small>Edge<Tip text={tip('Edge (pp)')} /></small>{s.edgePp === null ? '—' : `${s.edgePp.toFixed(1)}pp`}</div>
+      <div className="n"><small>{lowered ? 'Honest' : 'Ours'}<Tip text="The chance every bot check reads. It starts as our number and is only ever lowered: by how often teams in the same spot really came back, and by how your own plays like it have done. The edge is measured on it." /></small><span className="ours">{pct(s.ourP)}</span>{lowered && <span className="small muted" style={{ display: 'block', fontSize: 12 }}>ours {pct(s.rawP ?? null)}</span>}</div>
+      <div className="n"><small>{ask !== null ? 'Ask' : 'Market'}</small><span className="mkt">{ask !== null ? `${Math.round(ask * 100)}c` : pct(s.marketP)}</span></div>
+      <div className="n"><small>Edge<Tip text={`${tip('Edge (pp)')} Graded edge at ${THIN_UNDER_PP} points or more, thin from 0 to ${THIN_UNDER_PP} since the fee takes most of it, against under 0.`} /></small>{s.edgePp === null
+        ? <span className="small muted">{missingEdgeWhy(s.ourP, ask !== null || s.marketP !== null)}</span>
+        : <span className={EDGE_CLASS[edgeGrade(s.edgePp)]}>{s.edgePp > 0 ? '+' : ''}{s.edgePp.toFixed(1)}pp<span className="small" style={{ display: 'block' }}>{edgeGrade(s.edgePp)}</span></span>}</div>
     </div>
   )
 }

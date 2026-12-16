@@ -12,7 +12,7 @@ export const REPORT_KINDS: Record<ReportKind, { label: string; subject: string; 
   day: { label: 'Send a day of trades', subject: 'Day report', prompt: 'Anything the team should know about this day? For example a game that went wrong, or what you would like the bot to do differently.' },
   bug: { label: 'Something broke', subject: 'Bug report', prompt: 'What were you doing, what did you expect, and what happened instead?' },
   play: { label: 'A play looks wrong', subject: 'Play report', prompt: 'What looks wrong about this play? For example the price, the result, or why the bot took it.' },
-  idea: { label: 'An idea', subject: 'Idea', prompt: 'What would make Lazy Edge better for you?' }
+  idea: { label: 'An idea', subject: 'Idea', prompt: 'What would make LazyEdge better for you?' }
 }
 
 export interface ReportPlay {
@@ -63,14 +63,14 @@ export interface ReportInput {
 export const REPORT_MAX = 60_000
 // Email programs on Windows cut a mailto link somewhere past 2,000 characters.
 export const MAILTO_MAX = 1_900
-const PASTE_NOTE = 'Your full Lazy Edge report is on your clipboard. Click on the empty line below, press Ctrl+V to paste it, then press Send.\n\n'
+const PASTE_NOTE = 'Your full LazyEdge report is on your clipboard. Click on the empty line below, press Ctrl+V to paste it, then press Send.\n\n'
 
 const money = (n: number | null): string => n === null ? 'open' : `${n < 0 ? '-' : ''}$${Math.abs(n).toFixed(2)}`
 const when = (t: number): string => new Date(t).toLocaleString()
 const MARK = { ok: 'OK  ', look: 'LOOK', bad: 'BAD ', info: 'NOTE' } as const
 
 export function reportSubject(kind: ReportKind, version: string, about?: string): string {
-  return `Lazy Edge ${version} ${REPORT_KINDS[kind].subject}${about ? `: ${about}` : ''}`.slice(0, 160)
+  return `LazyEdge ${version} ${REPORT_KINDS[kind].subject}${about ? `: ${about}` : ''}`.slice(0, 160)
 }
 
 export function buildReport(r: ReportInput): string {

@@ -57,6 +57,10 @@ export interface Venue {
   // How the contract settled, from the venue's own record. Null while open.
   // The side held is passed for venues whose contract is one outcome (Novig).
   settlement?(contract: string, side?: ContractSide): Promise<ContractSide | null>
+  // What one YES paid, 0 to 1, when the market settled at a fair price
+  // instead of yes or no (a Kalshi prop whose player never played). Null
+  // otherwise.
+  settlementValue?(contract: string): Promise<number | null>
   // Sells contracts the account already holds. Only real venues; paper
   // exits are judged against the book by the supervisor.
   sell?(order: SellOrder): Promise<PlaceResult>

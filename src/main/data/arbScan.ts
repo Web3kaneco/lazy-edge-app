@@ -1,4 +1,4 @@
-// Kalshi against Novig arbitrage, read only (2026-12-02, the owner: "this is what
+// Kalshi against Novig arbitrage, read only (2026-12-02: "this is what
 // I want to do with arbitrage"). Both venues pay $1 on the winning side of the
 // same contract, so buying one side on Kalshi and the other side on Novig pays
 // exactly $1 whatever happens. When both asks and both taker fees add up to

@@ -7,11 +7,26 @@ export function Tip({ text }: { text: string }) {
 }
 
 // The terminal's wordmark: a cyan LE tile and LAZY EDGE in Barlow Condensed.
+// The LazyEdge tag, the same shapes the LazyEdge site's brand script draws
+// for the site and the Windows icon (build/icon.ico is made from that script).
+// Never redrawn by hand, recoloured or given a glow (the brand guide).
+export function BrandTag({ size = 28 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 100 100" role="img" aria-label="LazyEdge">
+      <polygon fill="#FF5A1F" points="30.30,22.00 84.10,22.00 73.54,74.80 69.70,78.00 15.90,78.00 26.46,25.20" />
+      <polygon fill="#0B0B0D" points="29.80,26.00 31.80,26.00 22.20,74.00 20.20,74.00" />
+      <polygon fill="#0B0B0D" points="77.80,26.00 79.80,26.00 70.20,74.00 68.20,74.00" />
+      <polygon fill="#F5F3EE" points="33.90,30.50 43.90,30.50 38.10,59.50 47.60,59.50 45.60,69.50 26.10,69.50" />
+      <polygon fill="#F5F3EE" points="55.90,30.50 74.90,30.50 73.10,39.50 64.10,39.50 62.90,45.50 69.40,45.50 67.60,54.50 61.10,54.50 59.90,60.50 68.90,60.50 67.10,69.50 48.10,69.50" />
+    </svg>
+  )
+}
+
 export function BrandMark() {
   return (
     <span className="brandmark">
-      <span className="tile">LE</span>
-      <span className="word">LAZY EDGE</span>
+      <BrandTag size={28} />
+      <span className="word">LAZYEDGE</span>
     </span>
   )
 }

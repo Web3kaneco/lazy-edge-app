@@ -1,4 +1,4 @@
-// Novig's price beside Kalshi's on each NBA prop (internal/novig-plan.md).
+// Novig's price beside Kalshi's on each NBA prop.
 // The row comes from the API's /v1/nba/novig/props, matched on the same game,
 // player, stat and exactly the same line, the way props take Kalshi's rung:
 // our chance was worked out for that line and no other. Novig never changes

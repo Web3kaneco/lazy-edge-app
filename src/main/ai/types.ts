@@ -3,6 +3,7 @@
 // invalid answer is treated as no answer.
 import type { z } from 'zod'
 import type { ProviderId } from '@shared/schema'
+import type { AiPurpose } from '@shared/aicost'
 
 export interface JsonRequest<T> {
   system: string
@@ -13,6 +14,8 @@ export interface JsonRequest<T> {
   // How hard this call is. Strategy drafting is careful work; screening a
   // handful of already approved tickets during a live game is quick work.
   depth: 'quick' | 'careful'
+  // What the call is for, so its cost is counted where the trader sees it.
+  purpose?: AiPurpose
 }
 
 // A read only tool the model may call while it answers (2026-11-21: "a data
@@ -32,6 +35,7 @@ export interface ToolRequest {
   // The most model turns before it must answer with what it has.
   maxTurns: number
   model?: string
+  purpose?: AiPurpose
 }
 
 export interface AiProvider {

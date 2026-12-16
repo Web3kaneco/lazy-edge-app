@@ -19,9 +19,9 @@ const ctx = (over: Partial<GateContext> = {}): GateContext => ({ now: 0, venues:
 const game = () => [{
   game_id: 'g1', home_team: 'BBB', away_team: 'AAA', period: 2, clock: '6:00', is_pregame: false,
   players: [
-    { player_name: 'Star One', team: 'AAA', availability: 'ACTIVE', projection: 28, market_line: 24.5, pts_market_id: 'KXNBAPTS-99JAN01AAABBB-S1', pts_venue: 'kalshi', likelihood_over: 0.7, pts_live_price: 0.6, pts_live_edge_pp: 10, current_points: 14 },
-    { player_name: 'Role Two', team: 'AAA', availability: 'ACTIVE', projection: 6, market_line: 4.5, pts_market_id: 'KXNBAPTS-99JAN01AAABBB-R2', pts_venue: 'kalshi', likelihood_over: 0.7, pts_live_price: 0.6, pts_live_edge_pp: 10, current_points: 2 },
-    { player_name: 'Wing Three', team: 'AAA', availability: 'ACTIVE', projection: 15, market_line: 12.5, pts_market_id: 'KXNBAPTS-99JAN01AAABBB-W3', pts_venue: 'kalshi', likelihood_over: 0.7, pts_live_price: 0.6, pts_live_edge_pp: 10, current_points: 6 }
+    { player_name: 'Star One', team: 'AAA', availability: 'ACTIVE', projection: 28, market_line: 24.5, pts_market_id: 'KXNBAPTS-99JAN01AAABBB-S1', pts_venue: 'kalshi', likelihood_over: 0.7, pts_live_price: 0.6, pts_live_edge_pp: 10, current_points: 14, live_model: 'c2', c2_priced_at: '1970-01-01T00:00:00Z', updated_at: '1970-01-01T00:00:00Z' },
+    { player_name: 'Role Two', team: 'AAA', availability: 'ACTIVE', projection: 6, market_line: 4.5, pts_market_id: 'KXNBAPTS-99JAN01AAABBB-R2', pts_venue: 'kalshi', likelihood_over: 0.7, pts_live_price: 0.6, pts_live_edge_pp: 10, current_points: 2, live_model: 'c2', c2_priced_at: '1970-01-01T00:00:00Z', updated_at: '1970-01-01T00:00:00Z' },
+    { player_name: 'Wing Three', team: 'AAA', availability: 'ACTIVE', projection: 15, market_line: 12.5, pts_market_id: 'KXNBAPTS-99JAN01AAABBB-W3', pts_venue: 'kalshi', likelihood_over: 0.7, pts_live_price: 0.6, pts_live_edge_pp: 10, current_points: 6, live_model: 'c2', c2_priced_at: '1970-01-01T00:00:00Z', updated_at: '1970-01-01T00:00:00Z' }
   ]
 }]
 

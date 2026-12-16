@@ -15,7 +15,7 @@ const prop = (stat: 'PTS' | 'REB' | 'AST', over: boolean, ourP: number, askC: nu
     key: `nba:g1:PROP:${contract}`, sport: 'NBA', lane: 'PROP', phase: 'live', gameId: 'g1', title: `AAA @ BBB Player One ${over ? 'over' : 'under'} 5.5`,
     signalType: over ? 'BUY_OVER' : 'BUY_UNDER', explicitSide: over ? 'yes' : 'no', ourP, marketP: askC / 100, edgePp: ourP * 100 - askC, label: 'PRICE_GAP', kelly: null, trigger: false, measured: false,
     clock: { period: 3, secondsRemaining: 1500, overtime: false }, quotes: [{ venue: 'kalshi', contract, side: over ? 'yes' : 'no', ask: askC / 100, askSize: 100, priceAgeS: 2 }],
-    prop: { line: 5.5, soFar: 2, over, teamLead: null, rank: 3 },
+    prop: { line: 5.5, soFar: 2, over, teamLead: null, rank: 3, liveModel: 'c2', pricedAt: 0, statsAt: 0 },
     why: null, receivedAt: 0
   }
 }

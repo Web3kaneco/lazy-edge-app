@@ -119,7 +119,7 @@ export function rulesLine(b: BotSettings): string {
     floors ? `min chance ${floors}` : null,
     `price ${b.entry.priceBandC[0]} to ${b.entry.priceBandC[1]}c`,
     b.size.sizing === 'flat' ? `flat $${b.size.maxTradeUsd}` : `kelly up to $${b.size.maxTradeUsd}`,
-    b.exit.mode === 'hold' ? 'held to settlement' : b.exit.mode === 'time' ? `sold after ${b.exit.afterMin}m` : `exit +${b.exit.targetC}c`
+    b.exit.mode === 'hold' ? 'held to settlement' : b.exit.mode === 'time' ? `sold after ${b.exit.afterMin}m` : b.exit.mode === 'follow' ? 'sold when our number falls to the market' : b.exit.mode === 'run' ? `sold when back within ${b.exit.runWithin}` : `exit +${b.exit.targetC}c`
   ].filter(Boolean).join('; ')
 }
 

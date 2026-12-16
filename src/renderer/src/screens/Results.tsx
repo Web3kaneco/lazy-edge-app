@@ -20,7 +20,7 @@ const VERDICT: Record<Segment['verdict'], { text: string; cls: string }> = {
 const pct = (p: number): string => `${(p * 100).toFixed(1)}%`
 const cents = (c: number): string => `${c >= 0 ? '+' : '−'}${Math.abs(c).toFixed(1)}c`
 
-// Risk and reward (the owner, 2026-11-21): how the money was really made or lost.
+// Risk and reward (2026-11-21): how the money was really made or lost.
 // Win rate against what the prices needed, what our chances said against what
 // happened, average win against average loss, and long shots against
 // favorites, since chasing the edge mostly buys long shots.
@@ -103,7 +103,7 @@ export function Results() {
       <h1>Results</h1>
       <p className="lede">Your settled trades, broken down. A pattern is only called winning or losing once it is unlikely to be luck.</p>
 
-      {/* One row (the owner, 2026-12-03: "clean and simple"): Live or Paper first,
+      {/* One row (2026-12-03: "clean and simple"): Live or Paper first,
           then the window, then one bot from a list grouped the same way. */}
       <div className="filters">
         <Segments options={['Live', 'Paper', 'All'] as const} value={venue === 'live' ? 'Live' : venue === 'paper' ? 'Paper' : 'All'} onChange={(v) => setVenue(v === 'Live' ? 'live' : v === 'Paper' ? 'paper' : 'all')} />

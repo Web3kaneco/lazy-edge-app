@@ -50,3 +50,21 @@ export function kalshiTwin(signal: { quotes: readonly { venue: string; contract:
 export function opposedBy(p: Position, held: readonly Position[]): Position | null {
   return held.find((h) => opposes(p, h)) ?? null
 }
+
+const gameCode = (contract: string): string => String(contract.split('-')[1] ?? '').toUpperCase()
+
+// Whether a combo the maker would hold bets against a game line we already
+// hold on the same game (2026-12-09: "make sure we don't auto go
+// against ourselves"). Holding YES on a combo bets for each leg; holding NO
+// bets against each leg, since NO pays when any leg misses. Player props have
+// no stance and are never checked: it is fine to hold those against a
+// combo, as they trade in game. Returns the held contract it would oppose.
+export function comboOpposes(legs: readonly Position[], hold: ContractSide, held: readonly Position[]): string | null {
+  for (const l of legs) {
+    if (!stanceOf(l.contract)) continue
+    const lean: Position = { contract: l.contract, side: hold === 'yes' ? l.side : l.side === 'yes' ? 'no' : 'yes' }
+    const hit = held.find((h) => gameCode(h.contract) === gameCode(l.contract) && opposes(lean, h))
+    if (hit) return `${hit.side.toUpperCase()} ${hit.contract}`
+  }
+  return null
+}

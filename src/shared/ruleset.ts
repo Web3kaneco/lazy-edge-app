@@ -25,7 +25,7 @@ export const DEFAULT_ACCOUNT: AccountSettings = {
     kalshi: { environment: 'production' },
     polymarket: { accountType: 'email' }
   },
-  accountDailyDrawdownUsd: 50, // the server engine's UserConfig default
+  accountDailyDrawdownUsd: 50, // the server engine default
   accountMaxOpenExposureUsd: 200,
   novigMaxOpenUsd: 25,
   // Off until the user sets it: up 20%, then cash out on a 5 point give back.
@@ -47,10 +47,11 @@ export function defaultBot(id: string, name: string): BotSettings {
       labels: ['PRICE_GAP', 'MEASURED'],
       venues: [],
       propTopPlayers: null,
-      propSidesOff: []
+      propSidesOff: [],
+      propLine: 'api'
     },
     entry: {
-      minEdgePp: 5, // UserConfig.min_edge_threshold
+      minEdgePp: 5, // the server engine default
       maxEdgePp: null,
       underEdgePp: null,
       underFirstMin: null,
@@ -64,11 +65,13 @@ export function defaultBot(id: string, name: string): BotSettings {
       maxTrailing: { Q1: null, Q2: null, Q3: null, Q4: null },
       favoritesOnly: false,
       basis: 'edge',
+      run: null,
       pickGapPp: null,
       maxSpreadC: null,
       pregameWindowMin: 15,
       orderType: 'take',
-      bidRestS: 300
+      bidRestS: 300,
+      joinC: 1
     },
     size: {
       kellyMultiplier: 0.25, // the strategy plan's kelly_fraction default
@@ -79,8 +82,8 @@ export function defaultBot(id: string, name: string): BotSettings {
       maxGameEquityPct: 0.35, // MLB_MAX_GAME_EQUITY_PCT, the 255 contract weeks
       sizing: 'kelly'
     },
-    // Held to settlement until the user picks an exit; +10c is the owner's scalp.
-    exit: { mode: 'hold', targetC: 10, afterMin: 15, atQuarterEnd: false },
+    // Held to settlement until the user picks an exit; +10c is the scalp target.
+    exit: { mode: 'hold', targetC: 10, afterMin: 15, atQuarterEnd: false, runWithin: 3, runStop: 5 },
     // Used only with COMBO in the lanes.
     combo: { legs: 2, maxPerDay: 5, only: false, source: 'built', apiLegs: [2, 3, 4] },
     guards: {
@@ -89,8 +92,9 @@ export function defaultBot(id: string, name: string): BotSettings {
       onePositionPerMarket: true, // the backtest harness
       noOpposingBets: true, // the 2026-11-14 ledger audit: both moneylines, both sides of one rung
       oneEntryPerGame: false,
-      autoCancelS: 120, // UserConfig.auto_cancel_seconds
-      maxDailyDrawdownUsd: 50, // UserConfig.max_daily_drawdown_usd
+      add: null,
+      autoCancelS: 120, // the server engine default
+      maxDailyDrawdownUsd: 50, // the server engine default
       maxTradesPerDay: 40
     },
     pollS: 15

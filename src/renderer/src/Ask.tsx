@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { api, useDesk, type ChatProposal } from './api'
 
-// Ask Lazy Edge (the owner, 2026-11-21: "an overall chat bot in the app"). One
+// Ask Lazy Edge (2026-11-21: "an overall chat bot in the app"). One
 // assistant on every screen that looks up what a question needs: the app's
 // state, each bot's settings, the audit, today's activity, the board, the
 // Lazy Edge data and the user's own record. It can draft a settings change;
@@ -82,7 +82,7 @@ export function AskBody({ compact = false }: { compact?: boolean }) {
       setLog([...log, { q: question, a: r.answer, proposals: r.proposals }].slice(-8)); setQ('')
     } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
   }
-  if (desk && !desk.provider) return <p className="small muted">Add an AI key on the Keys screen to ask Lazy Edge questions.</p>
+  if (desk && !desk.provider) return <p className="small muted">Add an AI key on the Keys screen to ask LazyEdge questions.</p>
   return (
     <div className="ask-body">
       <div className="ask-log">
@@ -116,7 +116,7 @@ export function AskPanel({ open, onClose }: { open: boolean; onClose: () => void
   return (
     <aside className={`ask-panel ${open ? 'open' : ''}`} aria-hidden={!open}>
       <div className="row" style={{ alignItems: 'center', marginBottom: 8 }}>
-        <h2 style={{ margin: 0 }}>Ask Lazy Edge</h2>
+        <h2 style={{ margin: 0 }}>Ask LazyEdge</h2>
         <span className="grow" />
         <button className="btn ghost" onClick={onClose}>Close</button>
       </div>

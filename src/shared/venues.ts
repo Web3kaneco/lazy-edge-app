@@ -1,4 +1,4 @@
-// Where a bot prices and, when live, trades (the owner, 2026-11-20): a bot's mode
+// Where a bot prices and, when live, trades (2026-11-20): a bot's mode
 // is the only switch between practice and real money, and the venues follow
 // the keys the user has saved. A venue with no key can never be chosen, so a
 // live bot cannot be left pointing at nowhere by one wrong chip.
@@ -7,7 +7,7 @@ import type { AccountSettings, BotSettings, VenueId } from './schema'
 export type RealVenue = Exclude<VenueId, 'paper'>
 export const REAL_VENUES: readonly RealVenue[] = ['kalshi', 'polymarket', 'novig']
 export const VENUE_NAMES: Record<RealVenue, string> = { kalshi: 'Kalshi', polymarket: 'Polymarket', novig: 'Novig' }
-// Venues a bot uses only when it names them (the owner, 2026-12-02: Novig went live
+// Venues a bot uses only when it names them (2026-12-02: Novig went live
 // the night its orders were built, so no bot reaches it by default).
 export const OPT_IN_VENUES: readonly RealVenue[] = ['novig']
 
@@ -35,6 +35,26 @@ export interface NovigReading {
   subaccounts: number
   error: string | null
   at: number | null
+  // Set while live orders skip Novig after it refused one for the device's
+  // location (2026-12-07): until when, and Novig's own words.
+  pausedUntil?: number | null
+  pauseWhy?: string | null
+}
+
+// Novig refuses a placement when the device's location check is a few days
+// old (2026-12-06: GEOLOCATION_EXPIRED, HTTP 451, on all 43 live orders while
+// the bots sent the same order every minute or two). Such a refusal pauses
+// Novig for live bots, which then trade on Kalshi; one order is let through
+// again after the pause, or at once from the Novig card.
+export const NOVIG_PAUSE_MS = 30 * 60_000
+export function isNovigLocationError(error: string | null | undefined): boolean {
+  return Boolean(error && /GEOLOCATION|(^|\D)451(\D|$)|geolocation/i.test(error))
+}
+
+// The venues a bot may use this cycle: a live bot leaves Novig out while it
+// is paused. Paper only reads prices, which need no location check.
+export function usableVenues(keyed: readonly RealVenue[], mode: 'paper' | 'live', novigPausedUntil: number | null, now: number): RealVenue[] {
+  return mode === 'live' && novigPausedUntil !== null && now < novigPausedUntil ? keyed.filter((v) => v !== 'novig') : [...keyed]
 }
 
 export interface VenueReading {

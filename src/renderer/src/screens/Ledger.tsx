@@ -1,3 +1,5 @@
+import { words } from '@shared/gatewords'
+import { VENUE_NAMES } from '@shared/venues'
 import { Fragment, useEffect, useState } from 'react'
 import { api, usd, type Ticket } from '../api'
 import { PlayActions } from './Report'
@@ -39,13 +41,13 @@ export function Ledger({ onReport }: { onReport: (ticketId: string) => void }) {
                   <td className="mono small muted">{new Date(t.createdAt).toLocaleString()}</td>
                   <td>{t.botName}</td>
                   <td>{t.title}</td>
-                  <td className="small">{t.venue}{t.venue === 'paper' && <span className="muted"> ({t.priceSource})</span>}</td>
+                  <td className="small">{t.venue === 'paper' ? 'Paper' : VENUE_NAMES[t.venue as keyof typeof VENUE_NAMES] ?? t.venue}{t.venue === 'paper' && <span className="muted"> ({t.priceSource})</span>}</td>
                   <td className="mono">{t.side.toUpperCase()}</td>
                   <td className="num">{t.filledContracts}/{t.contracts}</td>
                   <td className="num">{t.avgFillC ?? t.limitPriceC}c</td>
                   <td className="num">{usd(t.costUsd)}</td>
                   <td className="num">{t.evCents.toFixed(1)}c</td>
-                  <td className={`small ${t.status === 'rejected' ? 'bad' : ''}`}>{t.status}</td>
+                  <td className={`small ${t.status === 'rejected' ? 'bad' : ''}`}>{words(t.status)}</td>
                   <td className={`num ${(t.pnlUsd ?? 0) < 0 ? 'bad' : t.pnlUsd ? 'good' : ''}`}>{usd(t.pnlUsd)}</td>
                 </tr>
                 {open === t.id && (

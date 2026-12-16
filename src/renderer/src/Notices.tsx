@@ -12,7 +12,7 @@ export function NoticeBar({ state }: { state: NoticesState | null }) {
       {update && (
         <div className={`notice ${update.required ? 'urgent' : 'warn'}`}>
           <div className="notice-text">
-            <b>{update.required ? 'This version needs an update' : `Lazy Edge ${update.version} is available`}</b>
+            <b>{update.required ? 'This version needs an update' : `LazyEdge ${update.version} is available`}</b>
             <span>
               {update.required
                 ? `${update.reason ?? 'The team asks every install below this version to update.'} Your bots, ledger and keys carry over.`

@@ -1,4 +1,4 @@
-// Novig's price beside Kalshi's on NBA and NFL game lines (2026-12-02, the owner:
+// Novig's price beside Kalshi's on NBA and NFL game lines (2026-12-02:
 // use Novig for everything). The row comes from the API's /v1/nba/novig or
 // /v1/nfl/novig, one per game, matched on the same game and exactly the same
 // contract Kalshi's ticker names:

@@ -14,7 +14,7 @@ const pre = (startsInMin: number | null): Signal => ({
   startsAt: startsInMin === null ? null : NOW + startsInMin * 60_000
 })
 
-// The owner, 2026-11-21: "pregame rolls out 15 minutes before the game starts,
+// 2026-11-21: "pregame rolls out 15 minutes before the game starts,
 // unless it is combos, those can be early".
 describe('pregame plays wait for the last 15 minutes', () => {
   const b = () => { const x = defaultBot('b', 'B'); x.enabled = true; x.market.lanes = ['MONEYLINE']; return x }
@@ -43,7 +43,7 @@ describe('pregame plays wait for the last 15 minutes', () => {
   })
 })
 
-// The owner, 2026-11-21: the update offered to switch his Pregame only bot from
+// 2026-11-21: the update offered to switch his Pregame only bot from
 // our pick to the edge, and his pregame combos to in game: his own settings.
 describe('starter updates offer only what the starter changed', () => {
   const starter = (key: string) => BotSettings.parse(STARTERS.find((s) => s.key === key)!.build())
@@ -93,14 +93,14 @@ describe('starter updates offer only what the starter changed', () => {
   })
 })
 
-// The owner, 2026-11-25: "Yes, one bot only". On 23 and 24 November Kaneco's bot
+// 2026-11-25: "Yes, one bot only". On 23 and 24 November the first bot
 // and Pregame only bought the same OKC and DEN picks a second apart.
 describe('one live bot per pregame pick', () => {
   const live = () => { const x = defaultBot('b', 'B'); x.enabled = true; x.mode = 'live'; x.market.lanes = ['MONEYLINE']; return x }
-  const held = { ...ctx, othersHoldLive: new Map([['nba:g1:MONEYLINE:home', "Kaneco's bot"]]) }
+  const held = { ...ctx, othersHoldLive: new Map([['nba:g1:MONEYLINE:home', "the first bot"]]) }
 
   it('a live bot skips a pregame pick another bot holds with real money', () => {
-    expect(preGates(pre(10), live(), DEFAULT_ACCOUNT, held)).toMatchObject({ gate: 'held_by_other_bot', detail: "Kaneco's bot already holds this pick with real money" })
+    expect(preGates(pre(10), live(), DEFAULT_ACCOUNT, held)).toMatchObject({ gate: 'held_by_other_bot', detail: "the first bot already holds this pick with real money" })
   })
 
   it('a paper bot, another pick, or an in game play is not held back', () => {

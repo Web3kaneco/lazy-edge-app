@@ -1,4 +1,4 @@
-// The nightly report (the owner, 2026-12-03: "we will need to run these style
+// The nightly report (2026-12-03: "we will need to run these style
 // reports every day"): one trading day set against every night before it,
 // paper and live apart, so a trend can be told from a blip. Pure: the script
 // in scripts/nightly.ts reads the files and the settled results and hands
@@ -161,6 +161,66 @@ function counts(xs: string[]): [string, number][] {
   return [...m.entries()].sort((a, b) => b[1] - a[1])
 }
 
+// NBA props by stat, side and quarter (2026-12-04: "points unders
+// and rebound unders, we need to look at a different quarter to help decide;
+// others may be better in another quarter"). Trades on the newest live model
+// the ledger has seen, since an API upgrade changes the numbers, then every
+// model together; then every passed over play with a 3+ edge. Paper and live
+// together: they trade the same plays, and the cells are small enough as is.
+const PROP_STATS: [RegExp, string][] = [[/^KXNBAPTS-/, 'Points'], [/^KXNBAREB-/, 'Rebounds'], [/^KXNBAAST-/, 'Assists'], [/^KXNBA3PT-/, 'Threes']]
+const propStat = (contract: string): string | null => PROP_STATS.find(([re]) => re.test(contract))?.[1] ?? null
+const WHEN = ['Pregame', 'Q1', 'Q2', 'Q3', 'Q4'] as const
+const whenOf = (p: Partial<PlayTags> | undefined): string | null => (!p ? null : p.phase === 'pregame' ? 'Pregame' : p.quarter ?? null)
+const modelOf = (t: NightTicket): string | null => t.play?.trail?.liveModel ?? null
+
+export function propQuarterSection(tickets: NightTicket[], missed: NightMissed[], results: Record<string, 'yes' | 'no'>): string[] {
+  const props = tickets.filter((t) => done(t) && propStat(t.contract) && tagsOf(t).lane === 'PROP')
+    .map((t) => ({ t, k: `${propStat(t.contract)} ${t.side === 'yes' ? 'over' : 'under'}`, q: whenOf(t.play), model: modelOf(t) }))
+  if (!props.length) return []
+  const out: string[] = ['## NBA props by stat, side and quarter', '']
+  out.push('Return on what was staked, with the number of trades, paper and live together. Read a cell under 30 trades as a lean only. A prop side switched off on a bot applies in every quarter it trades, so a side that wins in one quarter and loses in another needs its own bot for that quarter.', '')
+  const keys = (xs: { k: string }[]): string[] => [...new Set(xs.map((x) => x.k))].sort()
+  const tradeGrid = (xs: typeof props): string[] => table(['Stat and side', ...WHEN, 'All'], keys(xs).map((k) => {
+    const cell = (ts: NightTicket[]): string => {
+      if (!ts.length) return ''
+      const pnl = sum(ts, (t) => t.pnlUsd ?? 0), cost = sum(ts, (t) => (t.filledContracts * price(t)) / 100)
+      return `${pct(cost ? pnl / cost : 0)} of ${ts.length} (${money(pnl)})`
+    }
+    const mine = xs.filter((x) => x.k === k)
+    return [k, ...WHEN.map((w) => cell(mine.filter((x) => x.q === w).map((x) => x.t))), cell(mine.map((x) => x.t))]
+  }))
+  // The newest model is the one on the most recent prop trade that names one.
+  const newest = [...props].filter((x) => x.model).sort((a, b) => b.t.createdAt - a.t.createdAt)[0]?.model ?? null
+  if (newest) {
+    const onIt = props.filter((x) => x.model === newest)
+    const since = tradingDay(Math.min(...onIt.map((x) => x.t.createdAt)))
+    out.push(`### Trades on the current live model (${newest}, from ${since})`, '', ...tradeGrid(onIt), '')
+  }
+  out.push('### Trades, every model', '', ...tradeGrid(props), '')
+  // Passed over plays with a 3+ edge, once per contract, side and quarter.
+  const seenKey = new Set<string>()
+  const looks: { k: string; q: string; p: number; won: boolean }[] = []
+  for (const m of missed) {
+    const pl = m.play
+    if (pl.lane !== 'PROP' || pl.edgePp == null || pl.edgePp < 3 || pl.marketP == null || pl.marketP <= 0.01 || pl.marketP >= 0.99) continue
+    const c = missedContract(m)
+    const s = c && propStat(c.contract), q = whenOf(pl)
+    if (!c || !s || !q || !results[c.contract]) continue
+    const key = `${c.contract}|${c.side}|${q}`
+    if (seenKey.has(key)) continue
+    seenKey.add(key)
+    looks.push({ k: `${s} ${c.side === 'yes' ? 'over' : 'under'}`, q, p: pl.marketP, won: results[c.contract] === c.side })
+  }
+  if (looks.length) {
+    out.push('### Passed over plays with a 3+ point edge, every night', '', 'What buying each at the price shown would have made a contract after the fee, with how many and the average price. These are plays no bot took, so they show what a side would do if it were switched on.', '')
+    out.push(...table(['Stat and side', ...WHEN], keys(looks).map((k) => [k, ...WHEN.map((w) => {
+      const xs = looks.filter((x) => x.k === k && x.q === w)
+      return xs.length ? `${(sum(xs, (x) => (x.won ? 1 : 0) - x.p - kalshiFee(x.p)) / xs.length * 100).toFixed(1)}c of ${xs.length} at ${(sum(xs, (x) => x.p) / xs.length * 100).toFixed(0)}c` : ''
+    })])), '')
+  }
+  return out
+}
+
 const segCells = (s: Segment): (string | number)[] =>
   [s.n, s.games, `${s.won}-${s.lost}`, pct(s.winRate), pct(s.breakeven), money(s.pnlUsd), pct(s.roi, 1), s.z.toFixed(1)]
 const SEG_HEAD = ['Trades', 'Games', 'W-L', 'Won', 'Breakeven', 'P&L', 'ROI', 'z']
@@ -177,7 +237,7 @@ export function nightlyReport(input: NightInput): string {
   const live = tally(tonight.filter(isLive))
   const paper = tally(tonight.filter((t) => !isLive(t)))
 
-  out.push(`# Lazy Edge nightly report, ${day}`, '')
+  out.push(`# LazyEdge nightly report, ${day}`, '')
   out.push(`Live settled ${live.settled} trades for ${money(live.pnlUsd)} (${live.won} won) on ${money(live.stakedUsd).replace('+', '')} staked, where the bots' own EV at entry expected ${money(live.expectedUsd)}. Paper settled ${paper.settled} for ${money(paper.pnlUsd)}, expected ${money(paper.expectedUsd)}.`, '')
 
   // 1. Night over night.
@@ -267,6 +327,8 @@ export function nightlyReport(input: NightInput): string {
     out.push('**Where our number and the market disagree, live**', '', ...sbsTable(groupBy(seen.filter((x) => x.phase === 'live'), (x) => `${x.lane === 'PROP' ? 'Props' : 'Game lines'}, ${gapBucket(x)}`)), '')
   }
 
+  out.push(...propQuarterSection(input.tickets.filter((t) => dayOf(t) <= day), Object.entries(input.missed).filter(([d]) => d <= day).flatMap(([, rs]) => rs), input.results))
+
   // 5. What went wrong tonight.
   out.push('## Errors and problems tonight', '')
   const neg = tonight.filter((t) => traded(t) && t.evCents < 0)
@@ -276,6 +338,10 @@ export function nightlyReport(input: NightInput): string {
   out.push(`Rejected by a venue: ${rejected.length}.`, '', ...table(['Ticket error', 'Count'], errs.slice(0, 15)), '')
   const stuck = input.tickets.filter((t) => traded(t) && t.pnlUsd === null && dayOf(t) < day && !['settled', 'exited', 'cancelled'].includes(t.status))
   if (stuck.length) out.push(`Still open from earlier nights: ${stuck.length}, ${stuck.slice(0, 8).map((t) => `${dayOf(t)} ${mode(t)} ${t.botName} "${t.title}"${t.priceSource && t.priceSource !== t.venue && t.venue === 'paper' ? ` (paper priced off ${t.priceSource})` : ''}`).join('; ')}.`, '')
+  // A play that reached a bot with no contract at all is a feed or matching
+  // error, never a pass (2026-12-10: 210 NFL consensus picks in three nights).
+  const noContract = input.skips.filter((s) => tradingDay(s.at) === day && s.gate === 'no_venue' && s.detail === 'no contract on this signal')
+  if (noContract.length) out.push(`Plays that reached a bot with no contract (an error to fix): ${noContract.length}, ${counts(noContract.map((s) => s.botId)).map(([k, n]) => `${k} ${n}`).join(', ')}.`, '')
   const notes = input.notes.filter((n) => tradingDay(n.at) === day)
   if (notes.length) out.push('Settings changed tonight:', '', ...notes.map((n) => `* ${n.text}`), '')
 

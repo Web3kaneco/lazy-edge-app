@@ -227,7 +227,7 @@ describe('settings audit, 2026-11-10', () => {
 
 })
 
-// The owner, 2026-11-20: two live bots sent nothing all night because their venues
+// 2026-11-20: two live bots sent nothing all night because their venues
 // still said paper. A bot's mode is the one live switch; venues follow keys.
 describe('the mode is the live switch, venues follow the keys', () => {
   it('a live bot left on paper in its venues trades on the venue with a key', () => {
@@ -355,7 +355,7 @@ describe('quarters and the chance to hit, 2026-11-16', () => {
     const b = BotSettings.parse(old)
     expect(b.market.quarters).toEqual(['Q1', 'Q2', 'Q3', 'Q4'])
     expect(b.entry.minChancePct).toEqual({ pregame: 0, Q1: 0, Q2: 0, Q3: 0, Q4: 0 })
-    expect(b.exit).toEqual({ mode: 'hold', targetC: 10, afterMin: 15, atQuarterEnd: false })
+    expect(b.exit).toEqual({ mode: 'hold', targetC: 10, afterMin: 15, atQuarterEnd: false, runWithin: 3, runStop: 5 })
   })
 
   it('gives a second entry on the same play its own order id', () => {

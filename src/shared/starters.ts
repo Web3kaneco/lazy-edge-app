@@ -103,12 +103,10 @@ export const STARTERS: Starter[] = [
     summary: "Props trending to hit: points, rebounds and assists in the third and fourth quarters only, for each game's ten leading players, when our chance the prop hits is 60% or more and the price is 3 to 15 points under that chance. Unders only at 5 to 7 points under, and no rebound unders. A flat $5 a trade, held to settlement.",
     // Likely props are priced high, so the band reaches up to 92c and the edge
     // bar sits lower than a moneyline's. In game only at 60%: the plan is
-    // props on pace to hit, priced right (the owner, 2026-11-20). On 2026-11-20 a
-    // copy with pregame and Q1 on spent 39 of its 40 trades before the second
-    // quarter. The rules the owner's own live copy has run since 24 November
-    // (2026-11-26): Q3 and Q4 only, the top ten players, edge 3 to 15, unders
-    // only at 5 to 7, no rebound unders. Graded live 24 to 25 November: 58
-    // trades, 45 won (78%) against our 70%, +$46.68 on $252.94.
+    // props on pace to hit, priced right (2026-11-20). On 2026-11-20 a copy
+    // with pregame and Q1 on spent 39 of its 40 trades before the second
+    // quarter. Since 2026-11-26: Q3 and Q4 only, the top ten players, edge 3
+    // to 15, unders only at 5 to 7, no rebound unders.
     build: make('nba-props', 'NBA Props', (b) => {
       b.market.sports = ['NBA']
       b.market.lanes = ['PROP']
@@ -158,9 +156,9 @@ export const STARTERS: Starter[] = [
   // is a test next to the bot it changes, not a proven winner.
   {
     key: 'kaneco',
-    name: "Kaneco's Bot",
+    name: 'Confident Picks',
     summary: 'Backs our own confident pick and never chases the edge, which mostly points at underdogs we expect to lose and lost 7.5c a contract in the NFL over the season. NBA and NFL moneylines, before the game and in play: only the team our number has winning, at 70% or more, priced at least 3 points under our number and no higher than 92c. One entry a game, held to the final, the same $5 every time, and no totals. Graded so far: NFL live our pick at 70% priced under our number made 4.1c a contract over 144 games, inside the noise of about 3.5c, and NBA our pick made 6c to 14c a contract over about 170 games. Promising, not proven: run it in paper for a few weeks of nights.',
-    build: make('kaneco', "Kaneco's Bot", (b) => {
+    build: make('kaneco', 'Confident Picks', (b) => {
       b.market.sports = ['NBA', 'NFL']
       b.market.lanes = ['MONEYLINE']
       b.market.phase = 'both'
@@ -197,7 +195,7 @@ export const STARTERS: Starter[] = [
       b.entry.priceBandC = [10, 90]
       b.size.sizing = 'flat'
       b.size.maxTradeUsd = 5
-      b.exit = { mode: 'time', targetC: 10, afterMin: 15, atQuarterEnd: true }
+      b.exit = { mode: 'time', targetC: 10, afterMin: 15, atQuarterEnd: true, runWithin: 3, runStop: 5 }
       b.guards.onePositionPerMarket = true
       b.guards.noOpposingBets = true
       b.guards.oneEntryPerGame = true
@@ -234,6 +232,21 @@ export const STARTERS: Starter[] = [
     })
   },
   {
+    key: 'mixed-combos',
+    name: 'NBA + NFL Combos',
+    summary: "Three leg Kalshi combos with at least one NBA and one NFL leg, each on a different game, built only from the stats LazyEdge's own picks have beaten Kalshi's price on this season: NBA rebounds, assists and points, and NFL rushing yards, each at its main line. Bought only when a real quote from Kalshi's market makers is at or under fair, the legs' Kalshi mids multiplied, and at least half a point is left after the fee. Up to three a night, a flat $5. A small live test, not a proven winner: the measured leg edges are one to two points each. Needs a Kalshi key, even on paper.",
+    build: make('mixed-combos', 'NBA + NFL Combos', (b) => {
+      b.market.sports = ['NBA', 'NFL']
+      b.market.lanes = ['COMBO']
+      b.market.phase = 'pregame'
+      b.combo = { legs: 3, maxPerDay: 3, only: true, source: 'mixed', apiLegs: [2, 3, 4] }
+      b.entry.minEdgePp = 0.5
+      b.size.sizing = 'flat'
+      b.size.maxTradeUsd = 5
+      b.pollS = 60
+    })
+  },
+  {
     key: 'nba-pick-live',
     name: 'NBA Pick In Game',
     summary: 'In game NBA moneylines on the team our number has winning at 70% or more, even when the price is above our chance, up to 92c. A flat amount a trade, held to settlement. Our picks have won more often than we said on graded games, which is not yet proof.',
@@ -255,7 +268,7 @@ export const STARTERS: Starter[] = [
     key: 'nba-pick-pregame',
     name: 'NBA Pick Pregame',
     summary: "Every pregame pick: before the tip, one trade on each NBA game on the team our number has winning, whatever the chance or the price, a flat $5 held to settlement. Nothing else to set. A pick priced near 90c risks almost the whole $5 to win a little; the Board's risk line shows it.",
-    // The owner, 2026-11-21: "I just want a trade on every pregame pick the system
+    // 2026-11-21: "I just want a trade on every pregame pick the system
     // has." No minimum chance, no gap, the whole price range, one per game.
     build: make('nba-pick-pregame', 'NBA Pick Pregame', (b) => {
       b.market.sports = ['NBA']
@@ -328,7 +341,7 @@ export const STARTERS: Starter[] = [
 
 export const starterOf = (id: string): Starter | undefined => STARTERS.find((s) => `starter-${s.key}` === id)
 
-// Starter updates (the owner, 2026-11-20): when a version ships better starter
+// Starter updates (2026-11-20): when a version ships better starter
 // settings, a user's copy takes them, keeping only who owns it and whether it
 // runs: its name, on or off, and paper or live.
 // Paper in the venues means nothing since 0.9.2 (shared/venues.ts), so a copy
@@ -338,7 +351,7 @@ const strategyOf = (b: BotSettings): Omit<BotSettings, 'id' | 'name' | 'enabled'
   return { ...rest, market: { ...rest.market, venues: rest.market.venues.filter((v) => v !== 'paper') } }
 }
 
-// Exactly what each starter changed, by version (the owner, 2026-11-21: an update
+// Exactly what each starter changed, by version (2026-11-21: an update
 // offered to undo his own settings because it compared his bot with the whole
 // starter). An update offers only the settings listed for the version the
 // user's copy has not yet seen; everything else the user set stays as it is.

@@ -104,7 +104,7 @@ describe('settings saved before 0.9.1', () => {
     const b = BotSettings.parse(old)
     expect(b.entry.maxSpreadC).toBeNull()
     expect(b.guards.oneEntryPerGame).toBe(false)
-    expect(b.exit).toEqual({ mode: 'mark', targetC: 8, afterMin: 15, atQuarterEnd: false })
+    expect(b.exit).toEqual({ mode: 'mark', targetC: 8, afterMin: 15, atQuarterEnd: false, runWithin: 3, runStop: 5 })
   })
 
   it('the 4th quarter starter carries its rules', () => {

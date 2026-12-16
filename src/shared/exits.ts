@@ -17,7 +17,7 @@ export const nothingHeld = (contracts: number): boolean => !(contracts >= 0.01)
 // A contract count as Kalshi's fixed point string: 9 -> "9.00", 0.5 -> "0.50".
 export const countFp = (contracts: number): string => (Math.round(contracts * 100) / 100).toFixed(2)
 
-export type ExitMode = 'limit' | 'mark' | 'time'
+export type ExitMode = 'limit' | 'mark' | 'time' | 'follow' | 'run'
 
 export interface TicketExit {
   mode: ExitMode
@@ -49,6 +49,9 @@ export interface TicketExit {
   dueAt?: number
   period?: number | null
   atQuarterEnd?: boolean
+  // A run exit: the side held (home or away), its deficit when bought, and
+  // the points that sell it.
+  run?: { home: boolean; down: number; within: number; stop: number }
 }
 
 export interface CashOutResult {
@@ -76,6 +79,9 @@ export interface ExitTiming { now: number; afterMin: number; atQuarterEnd: boole
 
 export function newExit(mode: ExitMode, entryC: number, targetC: number, timing?: ExitTiming): TicketExit {
   const base: TicketExit = { mode, targetC: exitTargetC(entryC, targetC), status: 'waiting', orderId: null, filledContracts: 0, avgC: null, feeUsd: 0, error: null }
+  // Follow our number (2026-12-12): sells at whatever the bid is once our
+  // chance falls to the market's, so any bid meets it.
+  if (mode === 'follow') return { ...base, targetC: 1 }
   if (mode !== 'time') return base
   // A time exit sells at whatever the bid is once due, so any bid meets it.
   const t = timing ?? { now: Date.now(), afterMin: 15, atQuarterEnd: false, period: null }
@@ -90,6 +96,27 @@ export function timeExitDue(exit: TicketExit, now: number, clock: { period: numb
   if (exit.dueAt === undefined || now >= exit.dueAt) return true
   if (!exit.atQuarterEnd || exit.period === null || exit.period === undefined || !clock || clock.period === null) return false
   return clock.period > exit.period || (clock.period === exit.period && clock.secondsRemaining === 0)
+}
+
+// Whether a follow exit should sell now: our chance for the side held has
+// fallen to the market's price or under it (2026-12-12). Over 19
+// days of in game NBA this matched holding or beat it, Q3 spreads +4.5c a
+// contract against +3.8c held, and it cuts a loser once the number turns.
+// No reading of either keeps the position.
+export function followExitDue(exit: TicketExit, ourP: number | null | undefined, marketP: number | null | undefined): boolean {
+  if (exit.mode !== 'follow' || ourP == null || marketP == null) return false
+  return ourP <= marketP
+}
+
+// Whether a run exit should sell now at whatever the bid is: the team held is
+// back within its points, or has fallen its stop further behind. The home
+// team's lead now, null when not known, keeps the position.
+export function runExitDue(exit: TicketExit, homeLead: number | null | undefined): { due: boolean; why: string } {
+  if (exit.mode !== 'run' || !exit.run || homeLead == null) return { due: false, why: '' }
+  const down = exit.run.home ? -homeLead : homeLead
+  if (down <= exit.run.within) return { due: true, why: down <= 0 ? `back level or ahead (${-down})` : `back within ${down}` }
+  if (down >= exit.run.down + exit.run.stop) return { due: true, why: `down ${down}, ${down - exit.run.down} more than when bought` }
+  return { due: false, why: '' }
 }
 
 // Kalshi's fee, rounded up per order; a maker pays a quarter of the taker fee.
@@ -123,12 +150,24 @@ export function addExitFill(exit: TicketExit, fill: ExitFill): TicketExit {
   return { ...exit, filledContracts: n, avgC: Math.round(avgC * 100) / 100, feeUsd: Math.round((exit.feeUsd + fill.feeUsd) * 100) / 100 }
 }
 
+// A Kalshi market read as a fair price settlement: settled, the result
+// `scalar`, and what one YES paid, 0 to 1. Null for yes, no or still open.
+export function fairSettlement(m: Record<string, unknown> | undefined | null): number | null {
+  if (!m) return null
+  const st = String(m.status ?? '').toLowerCase()
+  if (!['settled', 'finalized', 'determined'].includes(st) || String(m.result ?? '').toLowerCase() !== 'scalar') return null
+  const v = m.settlement_value_dollars !== undefined ? Number(m.settlement_value_dollars) : Number(m.settlement_value) / 100
+  return Number.isFinite(v) && v >= 0 && v <= 1 ? v : null
+}
+
 interface Position { filledContracts: number; avgFillC: number | null; feeUsd: number; side: 'yes' | 'no'; exit?: TicketExit | null }
 
 // Profit and loss after every fee: what was sold at its exit price, and what
 // was still held at settlement. Null while anything is still held and the
-// market has not settled.
-export function positionPnl(t: Position, settled: 'yes' | 'no' | null): number | null {
+// market has not settled. A number is a fair price settlement: what one YES
+// paid, 0 to 1 (Kalshi, 2026-12-10: a player who never takes the court has his
+// prop settled at a fair price, and every combo with that leg at the product).
+export function positionPnl(t: Position, settled: 'yes' | 'no' | number | null): number | null {
   // Kalshi fills fractions of a contract (0.5, 0.12), so any fill counts.
   if (t.avgFillC === null || !(t.filledContracts > 0)) return null
   const entry = t.avgFillC / 100
@@ -136,6 +175,7 @@ export function positionPnl(t: Position, settled: 'yes' | 'no' | null): number |
   const held = t.filledContracts - sold
   if (held > 0 && settled === null) return null
   const fromExit = sold * (((t.exit?.avgC ?? 0) / 100) - entry)
-  const fromSettle = held === 0 ? 0 : settled === t.side ? held * (1 - entry) : -held * entry
+  const paid = typeof settled === 'number' ? (t.side === 'yes' ? settled : 1 - settled) : settled === t.side ? 1 : 0
+  const fromSettle = held === 0 ? 0 : held * (paid - entry)
   return Math.round((fromExit + fromSettle - t.feeUsd - (t.exit?.feeUsd ?? 0)) * 100) / 100
 }

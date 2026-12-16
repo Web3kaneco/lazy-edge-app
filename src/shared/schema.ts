@@ -15,7 +15,7 @@ export const Quarter = z.enum(['Q1', 'Q2', 'Q3', 'Q4'])
 // moment the entry fills. mark: watch the book and sell at the bid once it
 // reaches entry + target. time: sell at the bid a set number of minutes
 // after the entry, or at the end of its quarter, whatever the price.
-export const ExitMode = z.enum(['hold', 'limit', 'mark', 'time'])
+export const ExitMode = z.enum(['hold', 'limit', 'mark', 'time', 'follow', 'run'])
 const chance = z.number().min(0).max(99)
 const trailing = z.number().int().min(0).max(60).nullable()
 export const VenueId = z.enum(['paper', 'kalshi', 'polymarket', 'novig'])
@@ -24,7 +24,10 @@ export const ProviderId = z.enum(['anthropic', 'openai', 'xai', 'ollama'])
 // Labels the board publishes. ILLIQUID, ROLE_PRICED and UNPRICED are shown by
 // the API and never ranked, so no setting can allow them.
 // A player prop's stat and side, so one can be switched off (2026-11-24).
-export const PropSide = z.enum(['PTS over', 'PTS under', 'REB over', 'REB under', 'AST over', 'AST under'])
+// Threes made (3PM, Kalshi KXNBA3PT) joined 2026-12-15 when the feed added the
+// 3pm_ ladder; bots saved before then have both threes sides switched off
+// once (store/settings.ts, migrateThrees) so none starts trading them unasked.
+export const PropSide = z.enum(['PTS over', 'PTS under', 'REB over', 'REB under', 'AST over', 'AST under', '3PM over', '3PM under'])
 export type PropSide = z.infer<typeof PropSide>
 
 export const TradeableLabel = z.enum(['PRICE_GAP', 'RATING_Q', 'LEAN', 'TAIL_RUNG', 'ROLE_Q', 'MEASURED'])
@@ -36,7 +39,7 @@ const cents = z.number().min(1).max(99)
 
 export const AccountSettings = z.object({
   // A bot's own mode is the only switch between practice and real money
-  // (the owner, 2026-11-20): there is no account wide dry run, and a venue is in
+  // (2026-11-20): there is no account wide dry run, and a venue is in
   // use when its key is saved, not by a toggle here. Older files still carry
   // executionMode and the venue toggles; they are read once to move live
   // bots that were held in dry run back to paper (settingsStore), then dropped.
@@ -54,7 +57,7 @@ export const AccountSettings = z.object({
   // lose more than this today, however many are switched on.
   accountDailyDrawdownUsd: usd,
   accountMaxOpenExposureUsd: usd,
-  // Novig's own cap on open real money (the owner, 2026-12-02: real money on Novig
+  // Novig's own cap on open real money (2026-12-02: real money on Novig
   // the first night it could trade, starting at $25). Inside the account cap.
   novigMaxOpenUsd: usd.default(25),
   // The day profit lock (2026-11-16): once the day is up upPct, cash out
@@ -99,23 +102,31 @@ export const BotSettings = z.object({
     // with a key, means every keyed venue. 'paper' here is ignored: the mode
     // decides paper or live (shared/venues.ts).
     venues: z.array(VenueId).default([]),
-    // Player props only on the game's leading players (the owner, 2026-11-21: "only
+    // Player props only on the game's leading players (2026-11-21: "only
     // the top 10 players in the game, not random role players"): the players
     // ranked this high or better in their game by our points projection. Null
     // trades every player.
     propTopPlayers: z.number().int().min(1).max(30).nullable().default(null),
-    // Prop stats and sides this bot never buys (the owner, 2026-11-24: "stop
+    // Prop stats and sides this bot never buys (2026-11-24: "stop
     // rebound unders"). Across 503 graded props, rebound unders hit 54% where
     // we said 70% and lost $101 over 83, live and paper alike, while rebound
     // overs made $34 over 80. Empty buys every side.
-    propSidesOff: z.array(PropSide).default([])
+    propSidesOff: z.array(PropSide).default([]),
+    // Which line an in game prop is bought on (2026-12-05: "go
+    // alternate rungs to get more of an even look"). 'api' is the feed's one
+    // line, whatever it costs by then. 'even' buys only near even: the feed's
+    // line when our side is priced 38 to 62c, otherwise the rung next to it
+    // priced 40 to 60c with the best estimated edge (shared/proprungs.ts),
+    // otherwise nothing. Live props bought at 45 to 55c made 7.1% against
+    // under 1% above 65c, all nights to 4 Dec.
+    propLine: z.enum(['api', 'even']).default('api')
   }),
 
   entry: z.object({
     // Probability points, ours minus the market's. 5 means 5pp. The engine
     // also accepts a fraction and normalises (the 2026-07-23 units bug).
     minEdgePp: z.number().min(0).max(50),
-    // The other end of the edge (the owner, 2026-11-23: "we have one side limit on
+    // The other end of the edge (2026-11-23: "we have one side limit on
     // the bands but not the other side"). Our chance minus the price paid,
     // above which the market most likely knows something we do not: across
     // 183 settled live bets, edges above 15 points won 9 of 23 and lost $29.94.
@@ -152,6 +163,18 @@ export const BotSettings = z.object({
     // used: graded NBA games showed our picks winning more often than we said,
     // so the edge pointed at the other team. Bots saved before 0.9.0 use edge.
     basis: z.enum(['edge', 'pick']).default('edge'),
+    // Comeback runs (2026-12-12): set, the bot buys only the trailing team's
+    // moneyline from the third quarter, down minDown to maxDown points, when
+    // the measured chance it gets back within 3 is at least minCoverPct, and,
+    // with runPts set, when it has cut at least that many points of the
+    // deficit in the last 3 minutes. null: an ordinary bot, which never sees
+    // these plays.
+    run: z.object({
+      minDown: z.number().int().min(1).max(30),
+      maxDown: z.number().int().min(1).max(40),
+      minCoverPct: z.number().min(0).max(100),
+      runPts: z.number().int().min(1).max(20).nullable().default(null)
+    }).nullable().default(null),
     // Bots that buy our pick only (2026-11-20): the fewest points our chance
     // must sit above the price paid. null is not used, so the price may be
     // above our chance. The NFL graded season made its money on our pick at
@@ -161,32 +184,39 @@ export const BotSettings = z.object({
     // side bought, in cents. null is no limit. With a limit set, a book whose
     // bid cannot be read is refused. Kalshi books only.
     maxSpreadC: z.number().int().min(1).max(50).nullable().default(null),
-    // When the ask is above what the play is worth (the owner, 2026-11-21): 'take'
+    // When the ask is above what the play is worth (2026-11-21): 'take'
     // skips it; 'bid' places a buy below the ask at the highest price that
     // still clears the minimum edge, and leaves it there for bidRestS seconds
     // in case the price comes down. Kalshi's fee on a resting order is a
     // quarter of the taker fee. Paper fills it only when the ask reaches it.
     // Pregame plays wait until this many minutes before the game starts
-    // (the owner, 2026-11-21: "pregame rolls out 15 minutes before the game", so
+    // (2026-11-21: "pregame rolls out 15 minutes before the game", so
     // the pick and the price have settled). Null enters any time before the
     // start. A combos only bot is not held to it, so an early game's leg can
     // go early.
     pregameWindowMin: z.number().int().min(1).max(1440).nullable().default(15),
     // Player prop unders only at an edge inside this band, in points, read at
-    // the price the order pays (the owner, 2026-11-24: "unders 5 to 7 only").
+    // the price the order pays (2026-11-24: "unders 5 to 7 only").
     // Across 280 graded unders, 5 to 7 points was the one band that made
     // money (+$15 over 90); under 5 and over 7 both lost. Overs are not held
     // to it. The bot's own minimum and maximum edge still apply, so the band
     // can only narrow them. Null holds unders to the bot's edges alone.
     underEdgePp: z.tuple([z.number().min(0).max(50), z.number().min(0).max(100)]).nullable().default(null),
     // In game prop unders only in the first this many minutes of a quarter
-    // (the owner, 2026-11-24: built to test, not switched on). Live unders bought
+    // (2026-11-24: built to test, not switched on). Live unders bought
     // in the first 2 minutes of Q3 won 11 of 12 (+$16.70); bought 8 or more
     // minutes in they hit 59% against our 81% and lost $22.49 over 27. A
     // clock that cannot say how far in refuses the under. Null is no limit.
     underFirstMin: z.number().min(1).max(15).nullable().default(null),
-    orderType: z.enum(['take', 'bid']).default('take'),
-    bidRestS: z.number().int().min(30).max(3600).default(300)
+    // 'join' (2026-12-12: "see if we can get in limit orders ... at a
+    // lower price"): when the ask passes, bid joinC cents under it first and
+    // wait up to bidRestS seconds (a pregame bid never waits past the start);
+    // if it expires unfilled, the next look takes the ask if it still passes.
+    // On 41 NBA pregame fills a bid 1c under filled for sure 27 to 34% of the
+    // time, each fill about 2.2c better with the resting fee.
+    orderType: z.enum(['take', 'bid', 'join']).default('take'),
+    bidRestS: z.number().int().min(30).max(3600).default(300),
+    joinC: z.number().int().min(1).max(5).default(1)
   }),
 
   size: z.object({
@@ -217,8 +247,13 @@ export const BotSettings = z.object({
     // prices measured on c2 moved toward our number over minutes, not
     // seconds, and an exit on the gap closing chased noise.
     afterMin: z.number().int().min(1).max(60).default(15),
-    atQuarterEnd: z.boolean().default(false)
-  }).default({ mode: 'hold', targetC: 10, afterMin: 15, atQuarterEnd: false }),
+    atQuarterEnd: z.boolean().default(false),
+    // The run exit (2026-12-12): sells at the bid once the team bought is back
+    // within runWithin points, or its deficit has grown runStop points past
+    // where it was bought, or the bid reaches entry + targetC.
+    runWithin: z.number().int().min(0).max(10).default(3),
+    runStop: z.number().int().min(1).max(20).default(5)
+  }).default({ mode: 'hold', targetC: 10, afterMin: 15, atQuarterEnd: false, runWithin: 3, runStop: 5 }),
 
   // With COMBO in the lanes: how many legs, how many combos a day, and
   // whether the plays are taken only as combo legs and never alone.
@@ -228,9 +263,9 @@ export const BotSettings = z.object({
     only: z.boolean(),
     // 'built' ties the bot's own plays together; 'api' buys the API's own
     // NBA tickets as they are (2026-11-21), with only money settings applied.
-    source: z.enum(['built', 'api']).default('built'),
+    source: z.enum(['built', 'api', 'mixed']).default('built'),
     // Which of the API's combos to buy, by their number of legs, each as the
-    // API built it (the owner, 2026-11-21: "there are 3, 4 leg combos also so need
+    // API built it (2026-11-21: "there are 3, 4 leg combos also so need
     // options to just play those as is"). Every size, as before, by default.
     apiLegs: z.array(z.union([z.literal(2), z.literal(3), z.literal(4)])).min(1).default([2, 3, 4])
   }).default({ legs: 2, maxPerDay: 5, only: false, source: 'built', apiLegs: [2, 3, 4] }),
@@ -245,6 +280,20 @@ export const BotSettings = z.object({
     // One entry a game, all day: once the bot has bought on a game it never
     // buys on that game again, even after it has sold out.
     oneEntryPerGame: z.boolean().default(false),
+    // One add to a team the bot already holds (2026-12-13: "need to
+    // be able to stack things that look good like in Atlanta"). Set, a bot
+    // holding a contract may buy that same contract and side once more on the
+    // game, in game, in these quarters, priced at most maxPriceC, with our
+    // chance at least minEdgePp above the price paid, for at most maxUsd. Every
+    // other play on the game still meets the two guards above. Replay of 11-21
+    // to 12-12: adds on our pick under 60c won 4 of 5 (+22c a contract), at 60
+    // to 80c they lost 12c over 12; a lean, not proof. Null: no adds.
+    add: z.object({
+      maxPriceC: cents,
+      minEdgePp: z.number().min(0).max(50),
+      quarters: z.array(Quarter).min(1),
+      maxUsd: usd
+    }).nullable().default(null),
     autoCancelS: z.number().int().min(5).max(3600),
     maxDailyDrawdownUsd: usd,
     maxTradesPerDay: z.number().int().min(1).max(1000)
@@ -252,7 +301,7 @@ export const BotSettings = z.object({
 
   pollS: z.number().int().min(5).max(600),
 
-  // A paper trial (the owner, 2026-11-20): a paper copy of another bot running a
+  // A paper trial (2026-11-20): a paper copy of another bot running a
   // change the AI proposed, side by side, until the user accepts or drops it.
   // Accept copies this bot's strategy onto the original; money, name and
   // paper or live stay the original's.

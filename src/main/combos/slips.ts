@@ -1,5 +1,5 @@
 // The API's NFL slips and same game pairs under our rules, for the NFL slips
-// bot and the combo picker alike (the owner, 2026-12-03: "same rules"), so both
+// bot and the combo picker alike (2026-12-03: "same rules"), so both
 // see the same chance on the same slip and differ only in who presses Buy.
 //
 // Each slip's legs are mapped to Kalshi's rungs (shared/nflcombos.ts), each

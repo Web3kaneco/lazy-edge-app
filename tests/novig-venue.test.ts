@@ -21,7 +21,7 @@ const prop = (over: boolean, kalshiAskC: number, ourP: number): Signal => ({
   signalType: over ? 'BUY_OVER' : 'BUY_UNDER', explicitSide: over ? 'yes' : 'no', ourP, marketP: kalshiAskC / 100, edgePp: ourP * 100 - kalshiAskC, label: 'PRICE_GAP', kelly: null, trigger: false, measured: false,
   clock: { period: 2, secondsRemaining: 1500, overtime: false },
   quotes: [{ venue: 'kalshi', contract: 'KXNBAAST-99JAN01AAABBB-ATHOMPSON-4', side: over ? 'yes' : 'no', ask: kalshiAskC / 100, askSize: 100, priceAgeS: 2 }],
-  prop: { line: 3.5, soFar: null, over, teamLead: null, player: 'Ausar Thompson', stat: 'ast' },
+  prop: { line: 3.5, soFar: null, over, teamLead: null, player: 'Ausar Thompson', stat: 'ast', liveModel: 'c2', pricedAt: 0, statsAt: 0 },
   why: null, receivedAt: 0
 })
 

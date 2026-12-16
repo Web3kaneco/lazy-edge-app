@@ -173,7 +173,7 @@ describe('/v1/nba/picks', () => {
     expect(nbaPicks([{ ...live, computed_at_ms: NOW - 1_600_000 }], NOW).refused[0]!.reason).toBe('pick 1600s old')
   })
 
-  // API #981 (live 2026-11-20): the market's view of our pick and, in play,
+  // The API's pick fields (live 2026-11-20): the market's view of our pick and, in play,
   // whether the pick changed at the tip.
   it('reads the market on our pick, and a pick that changed at the tip', () => {
     const live = { ...row, phase: 'live', period: 2, clock: '4:00', home_score: 50, away_score: 48, computed_at_ms: NOW - 20_000,
@@ -228,7 +228,7 @@ describe('the 0.9.0 starters', () => {
   })
 })
 
-describe("our chance above the price, and Kaneco's bot, 2026-11-20", () => {
+describe("our chance above the price, and the confident picks starter, 2026-11-20", () => {
   const at = (askC: number) => pick({ quotes: [{ venue: 'kalshi', contract: 'KXNBAGAME-99JAN01AAABBB-BBB', side: 'yes', ask: askC / 100, askSize: 500, priceAgeS: 20 }] })
   const gapBot = () => pickBot((b) => { b.entry.pickGapPp = 3 })
 
@@ -247,10 +247,10 @@ describe("our chance above the price, and Kaneco's bot, 2026-11-20", () => {
     expect(BotSettings.parse(old).entry.pickGapPp).toBeNull()
   })
 
-  it("Kaneco's bot carries the rules as set", () => {
+  it('the confident picks starter carries the rules as set', () => {
     const k = STARTERS.find((s) => s.key === 'kaneco')!.build()
     expect(BotSettings.parse(k)).toBeTruthy()
-    expect(k.name).toBe("Kaneco's Bot")
+    expect(k.name).toBe('Confident Picks')
     expect(k).toMatchObject({
       enabled: false, mode: 'paper',
       market: { sports: ['NBA', 'NFL'], lanes: ['MONEYLINE'], phase: 'both' },

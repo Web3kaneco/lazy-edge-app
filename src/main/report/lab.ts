@@ -1,4 +1,4 @@
-// The strategy lab (the owner, 2026-12-03: "many strategies all at once, and then
+// The strategy lab (2026-12-03: "many strategies all at once, and then
 // how to decide when to deploy each one"): every in-game NBA moneyline
 // strategy replayed on Kalshi's minute prices for both teams over the whole
 // season, at the real ask and bid with both fees, beside ESPN's quarter times
@@ -177,7 +177,7 @@ export const STRATEGIES: { name: string; run: (G: LabGame) => LabTrade[] }[] = [
   { name: 'Pregame favorite fallen to 20-49c, hold', run: (G) => firstHold(G, (x, s) => s === G.preFav && band(0.2, 0.49)(x, s)) },
   { name: 'Team down 10+ in Q1-Q3, hold', run: (G) => firstHold(G, (x, s) => margin(x, s) <= -10 && x.s[s].ask >= 0.05) },
   { name: 'Pregame favorite down 10+, hold', run: (G) => firstHold(G, (x, s) => s === G.preFav && margin(x, s) <= -10 && x.s[s].ask >= 0.05) },
-  { name: 'Favorite 65-85c in Q1-Q3 (Kaneco style), hold', run: (G) => firstHold(G, band(0.65, 0.85)) },
+  { name: 'Favorite 65-85c in Q1-Q3 (confident picks style), hold', run: (G) => firstHold(G, band(0.65, 0.85)) },
   { name: 'Flip at +10%, other side each time', run: (G) => flip(G, 0.1, true) },
   { name: 'Flip at +30%, other side each time', run: (G) => flip(G, 0.3, true) },
   { name: 'Flip at +50%, other side each time', run: (G) => flip(G, 0.5, true) },

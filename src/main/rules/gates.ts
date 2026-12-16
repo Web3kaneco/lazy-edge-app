@@ -7,6 +7,7 @@ import { tradingDay } from '@shared/day'
 import { NEVER_TRADE_LABELS, type AccountSettings, type BotSettings, type Quarter, type VenueId } from '@shared/schema'
 import { isOurPick, isTeamPlay, minutesIntoQuarter, quarterOf, teamWinP, type ContractSide, type Signal, type VenueQuote } from '@shared/signal'
 import { botVenues, type RealVenue } from '@shared/venues'
+import { freshNumbers, isNearEven, ladderPrefix } from '@shared/proprungs'
 import { breakevenProb, evCents, kalshiFee } from './fees'
 import { resolveSide } from './side'
 import { opposedBy, type Position } from './stance'
@@ -48,9 +49,15 @@ export interface GateContext {
   cancelledToday?: number
   // Entries holding contracts by this bot on this game today, for one entry a game.
   gameEntriesToday?: number
+  // Adds this bot sent on this game today that were not refused or cancelled
+  // unfilled (guards.add), so one add a game holds even while it rests.
+  addsToday?: number
   // Every order this bot sent on this play today, filled or not, so a new bid
   // after one that expired gets its own order id.
   attemptsToday?: number
+  // Orders on this play today that rested on the book, so a bot that bids
+  // first takes the ask after its bid has had its wait.
+  restedToday?: number
 }
 
 export interface TradeDecision {
@@ -70,6 +77,11 @@ export interface TradeDecision {
   // A bid below the ask that waits up to autoCancelS seconds for the price
   // to come down (orderType 'bid'), rather than taking the ask now.
   rest?: boolean
+  // A bid under an ask that passed (orderType 'join'), so the supervisor
+  // records how many contracts sat ahead of it at its price.
+  join?: { askC: number }
+  // One add to a contract and side the bot already holds (guards.add).
+  add?: true
   audit: string[]
 }
 
@@ -102,8 +114,9 @@ interface Candidate {
 // (KXNBAREB-...) and the side the prop takes. Null when either cannot be read.
 export function propSideOf(signal: Pick<Signal, 'key' | 'quotes' | 'prop'>): string | null {
   if (!signal.prop) return null
-  const ticker = [signal.key, ...signal.quotes.map((q) => q.contract)].map((s) => /KXNBA(PTS|REB|AST)-/.exec(s ?? '')).find(Boolean)
-  return ticker ? `${ticker[1]} ${signal.prop.over ? 'over' : 'under'}` : null
+  const ticker = [signal.key, ...signal.quotes.map((q) => q.contract)].map((s) => /KXNBA(PTS|REB|AST|3PT)-/.exec(s ?? '')).find(Boolean)
+  // Kalshi's threes series is 3PT; the setting names it 3PM, threes made.
+  return ticker ? `${ticker[1] === '3PT' ? '3PM' : ticker[1]} ${signal.prop.over ? 'over' : 'under'}` : null
 }
 
 export function preGates(signal: Signal, bot: BotSettings, account: AccountSettings, ctx: GateContext): SkipDecision | null {
@@ -154,6 +167,26 @@ export function preGates(signal: Signal, bot: BotSettings, account: AccountSetti
     if (side === null) return skip('prop_side_off', 'stat or side unknown')
     if ((bot.market.propSidesOff as string[]).includes(side)) return skip('prop_side_off', side)
   }
+  // Which line a prop is bought on (2026-12-05, shared/proprungs.ts). A bot on
+  // the feed's line never takes an estimated rung; a bot on near even takes
+  // the feed's line only when our side is priced 38 to 62c, and an estimated
+  // rung only when it holds nothing else on that player and stat.
+  if (signal.lane === 'PROP' && signal.prop) {
+    const estimated = signal.prop.estFrom != null
+    if (bot.market.propLine !== 'even' && estimated) return skip('prop_line', `estimated from the feed's line ${signal.prop.estFrom}; this bot takes the feed's line`)
+    if (bot.market.propLine === 'even' && signal.phase === 'live') {
+      if (!estimated && !isNearEven(signal.marketP)) return skip('prop_line', signal.marketP === null ? 'price unknown, near even only' : `priced ${Math.round(signal.marketP * 100)}c, near even only`)
+      const mine = signal.quotes.find((q) => q.venue === 'kalshi')?.contract
+      const prefix = mine ? ladderPrefix(mine) : null
+      const other = prefix ? ctx.gamePositions.find((p) => p.contract.startsWith(prefix) && p.contract !== mine) : undefined
+      if (other) return skip('prop_line', `holds ${other.contract} on this player and stat`)
+    }
+  }
+  // Fresh numbers only for in game NBA props (2026-12-06, shared/proprungs.ts).
+  if (signal.lane === 'PROP' && signal.sport === 'NBA' && signal.phase === 'live' && signal.prop) {
+    const f = freshNumbers(signal.prop, ctx.now)
+    if (!f.ok) return skip('stale_numbers', f.why)
+  }
   // In game prop unders only early in a quarter (2026-11-24).
   const early = bot.entry.underFirstMin
   if (early !== null && signal.lane === 'PROP' && signal.phase === 'live' && signal.prop && !signal.prop.over) {
@@ -186,6 +219,24 @@ export function preGates(signal: Signal, bot: BotSettings, account: AccountSetti
   // buys our pick, and such a bot never buys the side our number has losing.
   const pick = bot.entry.basis === 'pick'
   if (signal.pickOnly && !pick) return skip('pick_only')
+  // Comeback runs (2026-12-12). A bot set to buy runs takes only the trailing
+  // team's run plays, inside its deficit, at its chance of getting back
+  // within 3, and with runPts set, only once that team is cutting the gap.
+  const run = bot.entry.run
+  if (signal.runOnly && !run) return skip('run_only')
+  if (run) {
+    if (!signal.runOnly) return skip('not_a_run')
+    const down = signal.team?.lead == null ? null : -signal.team.lead
+    if (down === null) return skip('run_unknown', 'the score is not known')
+    if (down < run.minDown || down > run.maxDown) return skip('run_deficit', `down ${down}, buys down ${run.minDown} to ${run.maxDown}`)
+    const cover = signal.comeback?.coverP
+    if (cover == null) return skip('run_unknown', 'no comeback chance on this row')
+    if (cover * 100 < run.minCoverPct) return skip('run_cover', `gets back within 3 ${Math.round(cover * 100)}% of the time, under ${run.minCoverPct}%`)
+    if (run.runPts != null) {
+      if (signal.runPts == null) return skip('run_not_on', 'not 2 minutes of score behind it yet')
+      if (signal.runPts < run.runPts) return skip('run_not_on', `cut ${signal.runPts} points in the last 3 minutes, needs ${run.runPts}`)
+    }
+  }
   if (pick) {
     if (signal.ourP === null) return skip('no_reading')
     // Which team is our pick is the model's call: the honest chance may lower
@@ -224,13 +275,23 @@ export function preGates(signal: Signal, bot: BotSettings, account: AccountSetti
   }
 
   // 6. Position and pace limits.
-  // A market is the contract, on either side, whichever row priced it: a
-  // board row and a hot play on one ticker are one position.
-  if (bot.guards.onePositionPerMarket) {
-    const held = ctx.openMarketKeys.has(signal.key) ? signal.key : signal.quotes.find((q) => ctx.openMarketKeys.has(q.contract))?.contract
-    if (held) return skip('position_open', held)
+  // An add (guards.add, 2026-12-13) is held to its own rules in place of the
+  // two guards below: its quarters and one a game here, its price and edge at
+  // the price paid in evaluate().
+  const add = bot.guards.add
+  if (add && isAdd(signal, bot, ctx)) {
+    const q = quarterOf(signal)
+    if (!q || q === 'OT' || !add.quarters.includes(q)) return skip('add_quarter', `${q ?? 'quarter unknown'}, adds only in ${add.quarters.join(', ')}`)
+    if ((ctx.addsToday ?? 0) > 0) return skip('add_done', 'one add a game, already made today or bought in this same look')
+  } else {
+    // A market is the contract, on either side, whichever row priced it: a
+    // board row and a hot play on one ticker are one position.
+    if (bot.guards.onePositionPerMarket) {
+      const held = ctx.openMarketKeys.has(signal.key) ? signal.key : signal.quotes.find((q) => ctx.openMarketKeys.has(q.contract))?.contract
+      if (held) return skip('position_open', held)
+    }
+    if (bot.guards.oneEntryPerGame && (ctx.gameEntriesToday ?? 0) > 0) return skip('game_entered', `${ctx.gameEntriesToday} entry today`)
   }
-  if (bot.guards.oneEntryPerGame && (ctx.gameEntriesToday ?? 0) > 0) return skip('game_entered', `${ctx.gameEntriesToday} entry today`)
   if (bot.guards.noOpposingBets) {
     for (const q of signal.quotes) {
       const against = opposedBy({ contract: q.contract, side: q.side }, ctx.gamePositions)
@@ -239,7 +300,7 @@ export function preGates(signal: Signal, bot: BotSettings, account: AccountSetti
   }
   // The pace and loss stops guard money, so they hold live bots only. A paper
   // bot is a test, and a test that stops at 40 trades measures nothing after
-  // them (the owner, 2026-11-20: the props test ran out at 7:46 PM).
+  // them (2026-11-20: the props test ran out at 7:46 PM).
   if (!live) return null
   if (ctx.botTradesToday >= bot.guards.maxTradesPerDay) return skip('max_trades_today')
   if (ctx.botDailyPnlUsd <= -bot.guards.maxDailyDrawdownUsd) return skip('bot_drawdown', ctx.botDailyPnlUsd.toFixed(2))
@@ -268,6 +329,15 @@ export function minChanceFor(signal: Pick<Signal, 'phase' | 'clock'>, bot: BotSe
   return q === 'OT' ? m.Q4 : q ? m[q] : 0
 }
 
+// An add (guards.add): an in game play on a contract and side this bot already
+// holds on the game. Anything else on the game is a new entry, held to the
+// bot's one position and one entry guards as before.
+export function isAdd(signal: Pick<Signal, 'phase' | 'quotes'>, bot: BotSettings, ctx: Pick<GateContext, 'gamePositions'>): boolean {
+  if (!bot.guards.add || signal.phase !== 'live') return false
+  return signal.quotes.some((q) => ctx.gamePositions.some((p) => p.contract === q.contract && p.side === q.side))
+}
+
+export const Q1_BIG_GAP_PP = 8
 export function evaluate(signal: Signal, bot: BotSettings, account: AccountSettings, ctx: GateContext): Decision {
   const audit: string[] = []
   const live = bot.mode === 'live'
@@ -302,21 +372,53 @@ export function evaluate(signal: Signal, bot: BotSettings, account: AccountSetti
   // the account enabled, and (when live) the user actually funded.
   const best = route(signal, side, bot, account, ctx, live)
   if ('gate' in best) return best
-  const { quote, pCal, ev, bidC } = best
+  const { quote } = best
+  let { pCal, ev, bidC } = best
   // What the order pays: the ask now, or a bid below it that waits.
-  const payC = bidC ?? Math.round(quote.ask * 100)
+  let payC = bidC ?? Math.round(quote.ask * 100)
   // Too good to be true: our honest chance this far above what the order pays
   // means the market most likely knows something the feed does not.
   const gap = signal.ourP * 100 - payC
   if (bot.entry.maxEdgePp !== null && gap > bot.entry.maxEdgePp) {
     return skip('max_edge', `our ${(signal.ourP * 100).toFixed(1)}% is ${gap.toFixed(1)} points above ${payC}c, over ${bot.entry.maxEdgePp}`)
   }
+  // The first quarter's big gaps, on every bot (2026-12-12). Over 19
+  // days of in game NBA, a Q1 side entry 8+ points over the market lost 10.8c a
+  // contract (Q1 spreads 8+: -12.8c, 12+: -22c): early, our number is furthest
+  // off exactly where it looks surest.
+  if (signal.sport === 'NBA' && signal.phase === 'live' && signal.lane !== 'PROP' && signal.lane !== 'COMBO' && quarterOf(signal) === 'Q1' && gap >= Q1_BIG_GAP_PP) {
+    return skip('q1_big_gap', `Q1, our ${(signal.ourP * 100).toFixed(1)}% is ${gap.toFixed(1)} points above ${payC}c; in Q1 a gap of ${Q1_BIG_GAP_PP}+ has lost`)
+  }
+  // An add's own price and edge (guards.add), at the price the order pays.
+  const add = bot.guards.add && isAdd(signal, bot, ctx) ? bot.guards.add : null
+  if (add) {
+    if (payC > add.maxPriceC) return skip('add_price', `${payC}c, adds only at ${add.maxPriceC}c or less`)
+    if (gap < add.minEdgePp) return skip('add_edge', `our ${(signal.ourP * 100).toFixed(1)}% is ${gap.toFixed(1)} points above ${payC}c, adds need ${add.minEdgePp}`)
+    audit.push(`add to the ${side.toUpperCase()} this bot holds on the game: ${payC}c, ${gap.toFixed(1)} points under our number, at most $${add.maxUsd}`)
+  }
   // Prop unders inside their own edge band (2026-11-24), at the price paid.
   const unders = bot.entry.underEdgePp
   if (unders && signal.lane === 'PROP' && signal.prop && !signal.prop.over && (gap < unders[0] || gap > unders[1])) {
     return skip('under_edge', `under at ${gap.toFixed(1)} points over ${payC}c, unders only ${unders[0]} to ${unders[1]}`)
   }
-  audit.push(bidC !== undefined
+  // Bid first, then take (orderType 'join'). The ask passed every check
+  // above; the bid sits under it and only ever pays less.
+  let restS = bot.entry.bidRestS
+  let join: { askC: number } | undefined
+  if (bot.entry.orderType === 'join' && bidC === undefined && quote.venue === 'kalshi') {
+    const plan = joinPlan(signal, Math.round(quote.ask * 100), bot, ctx)
+    if ('c' in plan) {
+      join = { askC: Math.round(quote.ask * 100) }
+      bidC = payC = plan.c
+      pCal = plan.pCal
+      ev = plan.ev
+      restS = plan.restS
+      audit.push(`route kalshi ask ${join.askC}c passes; bid ${plan.c}c first, ${bot.entry.joinC}c under, and wait up to ${restS}s before taking the ask, ev ${ev.toFixed(2)}c with the resting fee`)
+    } else {
+      audit.push(plan.why)
+    }
+  }
+  if (!join) audit.push(bidC !== undefined
     ? `route ${quote.venue} ask ${(quote.ask * 100).toFixed(0)}c is above the play's value; bid ${bidC}c and wait up to ${bot.entry.bidRestS}s, ev ${ev.toFixed(2)}c with the resting fee`
     : `route ${quote.venue} ask ${(quote.ask * 100).toFixed(0)}c age ${quote.priceAgeS}s ev ${ev.toFixed(2)}c`)
   // The other venues it was weighed against, when there were any.
@@ -348,6 +450,7 @@ export function evaluate(signal: Signal, bot: BotSettings, account: AccountSetti
     audit.push(`size kelly ${(rawKelly * 100).toFixed(1)}% of the bankroll on the honest chance, x${bot.size.kellyMultiplier}: $${(kelly * bankroll).toFixed(2)}${kelly * bankroll > bot.size.maxTradeUsd ? `, held to the $${bot.size.maxTradeUsd} largest trade` : ''}`)
     if (sizeUsd > 0 && sizeUsd < bot.size.minTradeUsd) sizeUsd = Math.min(bot.size.minTradeUsd, bot.size.maxTradeUsd)
   }
+  if (add && sizeUsd > add.maxUsd) { audit.push(`size held to the $${add.maxUsd} an add may cost`); sizeUsd = add.maxUsd }
   if (state?.balanceUsd !== null && state?.balanceUsd !== undefined) sizeUsd = Math.min(sizeUsd, state.balanceUsd)
   if (live && venue === 'novig') {
     const room = account.novigMaxOpenUsd - (ctx.novigOpenUsd ?? 0)
@@ -386,8 +489,10 @@ export function evaluate(signal: Signal, bot: BotSettings, account: AccountSetti
     // A bid that expired unfilled leaves no position, so the next bid on the
     // same play is a new order with its own id.
     idempotencyKey: createHash('sha256').update(`${bot.id}|${signal.key}|${day}${ctx.entriesToday ? `|${ctx.entriesToday}` : ''}${ctx.cancelledToday ? `|r${ctx.cancelledToday}` : ''}${bidC !== undefined && ctx.attemptsToday ? `|b${ctx.attemptsToday}` : ''}`).digest('hex').slice(0, 32),
-    autoCancelS: bidC !== undefined ? bot.entry.bidRestS : bot.guards.autoCancelS,
+    autoCancelS: bidC !== undefined ? restS : bot.guards.autoCancelS,
     ...(bidC !== undefined ? { rest: true } : {}),
+    ...(join ? { join } : {}),
+    ...(add ? { add: true as const } : {}),
     audit
   }
 }
@@ -473,6 +578,22 @@ function route(
 // The highest price below the ask, inside the band, where a resting buy still
 // clears the bot's minimum edge (or a pick bot's gap) and, after the haircut
 // and Kalshi's resting fee, its minimum EV. Null when no price does.
+// The bid a bot that bids first sends under an ask that passed, or why it
+// takes the ask now: its bid on this play has already had its wait today, the
+// start is too close for a wait, or there is no price under the ask.
+export function joinPlan(signal: Signal, askC: number, bot: BotSettings, ctx: GateContext): { c: number; pCal: number; ev: number; restS: number } | { why: string } {
+  if ((ctx.restedToday ?? 0) > 0) return { why: `route kalshi ask ${askC}c; the bid under it already waited on this play today, so taking the ask` }
+  let restS = bot.entry.bidRestS
+  // A pregame bid never rests into the game: the first basket moves the price.
+  if (signal.phase === 'pregame' && signal.startsAt != null) restS = Math.min(restS, Math.floor((signal.startsAt - ctx.now) / 1000))
+  if (restS < 30) return { why: `route kalshi ask ${askC}c; too close to the start to wait on a bid, so taking the ask` }
+  const c = askC - bot.entry.joinC
+  if (c < 1) return { why: `route kalshi ask ${askC}c; no price under it, so taking the ask` }
+  const p = c / 100
+  const pCal = p + (signal.ourP! - p) * bot.entry.edgeHaircut
+  return { c, pCal, ev: (pCal - p - kalshiFee(p, 1, false)) * 100, restS }
+}
+
 export function bidPrice(chance: number, askC: number, bot: BotSettings): { c: number; pCal: number; ev: number } | null {
   const pick = bot.entry.basis === 'pick'
   const need = pick ? (bot.entry.pickGapPp ?? 0) : bot.entry.minEdgePp

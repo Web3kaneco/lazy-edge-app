@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LazyEdge 0.11 Update Guide</title>
+<style>
+@font-face { font-family: 'Anton'; font-weight: 400; src: url('../../node_modules/@fontsource/anton/files/anton-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Barlow'; font-weight: 400; src: url('../../node_modules/@fontsource/barlow/files/barlow-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Barlow'; font-weight: 600; src: url('../../node_modules/@fontsource/barlow/files/barlow-latin-600-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Barlow'; font-weight: 700; src: url('../../node_modules/@fontsource/barlow/files/barlow-latin-700-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Barlow Condensed'; font-weight: 600; src: url('../../node_modules/@fontsource/barlow-condensed/files/barlow-condensed-latin-600-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Barlow Condensed'; font-weight: 700; src: url('../../node_modules/@fontsource/barlow-condensed/files/barlow-condensed-latin-700-normal.woff2') format('woff2'); }
+@font-face { font-family: 'IBM Plex Mono'; font-weight: 400; src: url('../../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'IBM Plex Mono'; font-weight: 500; src: url('../../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2') format('woff2'); }
+
+/* The app's own tokens (src/renderer/src/styles.css). */
+:root {
+  --bg: #0B0B0D; --panel: #141418; --line: #26262C; --line-2: #34343C; --border: #4A4842;
+  --fg: #F5F3EE; --muted: #D8D5CE; --faint: #A9A6A0; --quiet: #8E8B84;
+  --ours: #FF5A1F; --market: #C9C6BF;
+  --good: #5FD49A; --bad: #FF7A6B; --warn: #FFB000;
+  --display: Anton, 'Arial Narrow', Impact, sans-serif;
+  --score: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  --sans: Barlow, system-ui, sans-serif;
+  --mono: 'IBM Plex Mono', Consolas, monospace;
+}
+@page { size: 8.5in 11in; margin: 0; }
+* { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+html, body { margin: 0; background: var(--bg); }
+body { color: var(--fg); font: 10.5pt/1.5 var(--sans); }
+
+.sheet { width: 8.5in; height: 11in; padding: 0.55in 0.6in 0.5in; position: relative; overflow: hidden; page-break-after: always; display: flex; flex-direction: column; }
+.sheet:last-child { page-break-after: auto; }
+
+.run { display: flex; align-items: center; gap: 10px; padding-bottom: 12px; border-bottom: 1px solid var(--line); margin-bottom: 22px; }
+.run .grow { flex: 1; }
+.tag { width: 24px; height: 22px; display: inline-flex; align-items: center; justify-content: center; background: var(--ours); color: var(--bg); font: 18px/1 var(--display); transform: skewX(-8deg); }
+.word { font: 20px/1 var(--display); letter-spacing: 0.5px; }
+.crumb { font: 8pt var(--mono); letter-spacing: 0.14em; color: var(--quiet); text-transform: uppercase; }
+.foot { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--line); display: flex; justify-content: space-between; font: 7.5pt var(--mono); letter-spacing: 0.08em; color: var(--quiet); text-transform: uppercase; }
+
+.kicker { font: 500 8.5pt var(--mono); letter-spacing: 0.18em; color: var(--ours); text-transform: uppercase; margin: 0 0 6px; }
+h1 { font: 36pt/0.95 var(--display); text-transform: uppercase; margin: 0 0 12px; letter-spacing: 0.3px; }
+h2 { font: 700 15pt/1.1 var(--score); letter-spacing: 0.4px; text-transform: uppercase; margin: 0 0 6px; }
+h3 { font: 500 8pt var(--mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--faint); margin: 0 0 8px; }
+p { margin: 0 0 8px; }
+.lede { color: var(--muted); font-size: 11.5pt; max-width: 6.6in; margin-bottom: 18px; }
+.muted { color: var(--faint); }
+.small { font-size: 9pt; }
+b, strong { color: #fff; font-weight: 600; }
+.ui { font: 600 8.5pt var(--sans); padding: 1px 6px; border: 1px solid var(--border); border-radius: 2px; color: var(--fg); white-space: nowrap; }
+.ours { color: var(--ours); font-weight: 600; }
+
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 14px 16px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.stack { display: grid; gap: 14px; }
+
+.shot { border: 1px solid var(--line-2); border-radius: 4px; overflow: hidden; }
+.shot img { display: block; width: 100%; }
+.shot.crop { aspect-ratio: var(--ar); }
+.cap { font: 7.5pt var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--quiet); margin-top: 6px; }
+
+.feature { display: grid; grid-template-columns: 1fr 1.15fr; gap: 18px; align-items: start; }
+.feature h2 { margin-bottom: 4px; }
+.feature p { color: var(--muted); font-size: 10pt; }
+.feature p.cap { font-size: 7.5pt; color: var(--quiet); }
+
+table { width: 100%; border-collapse: collapse; font-size: 9.5pt; }
+th { font: 500 7.5pt var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--quiet); text-align: left; padding: 0 10px 7px 0; border-bottom: 1px solid var(--line-2); }
+td { padding: 7px 10px 7px 0; border-bottom: 1px solid var(--line); vertical-align: top; color: var(--muted); }
+td.num { font-family: var(--mono); white-space: nowrap; }
+td.n-ours { font-family: var(--mono); color: var(--ours); }
+td.n-mkt { font-family: var(--mono); color: var(--market); }
+.pill { font: 600 8pt var(--mono); letter-spacing: 0.06em; text-transform: uppercase; padding: 1px 6px; border-radius: 2px; border: 1px solid; white-space: nowrap; }
+.pill.good { color: var(--good); border-color: rgba(95, 212, 154, 0.45); }
+.pill.warn { color: var(--warn); border-color: rgba(255, 176, 0, 0.5); }
+.pill.bad { color: var(--bad); border-color: rgba(255, 122, 107, 0.45); }
+
+.log { list-style: none; margin: 0; padding: 0; font-size: 9.5pt; }
+.log li { display: grid; grid-template-columns: 62px 1fr; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); color: var(--muted); }
+.log li span:first-child { font: 8.5pt var(--mono); color: var(--quiet); }
+
+.check { list-style: none; margin: 0; padding: 0; counter-reset: c; }
+.check li { counter-increment: c; position: relative; padding: 0 0 10px 30px; color: var(--muted); font-size: 10pt; }
+.check li::before { content: counter(c); position: absolute; left: 0; top: 1px; width: 19px; height: 19px; border: 1px solid var(--ours); border-radius: 2px; color: var(--ours); font: 500 8.5pt/19px var(--mono); text-align: center; }
+
+.cover .mark { display: flex; align-items: center; gap: 14px; margin: 0.1in 0 0.32in; }
+.cover .mark .tag { width: 58px; height: 52px; font-size: 42px; }
+.cover .mark .word { font-size: 44px; }
+.cover h1 { font-size: 64pt; line-height: 0.88; margin-bottom: 14px; }
+.cover h1 span { color: var(--ours); }
+.cover .sub { font-size: 13pt; color: var(--muted); max-width: 6.4in; margin-bottom: 18px; }
+.chips { display: flex; gap: 8px; margin-bottom: 20px; }
+.chip { font: 500 8pt var(--mono); letter-spacing: 0.1em; text-transform: uppercase; padding: 6px 10px; border: 1px solid var(--border); color: var(--fg); border-radius: 2px; }
+</style>
+</head>
+<body>
+
+<!-- 1 · Cover -->
+<section class="sheet cover">
+  <div class="mark"><span class="tag">LE</span><span class="word">LAZYEDGE</span></div>
+  <p class="kicker">Desktop · Version 0.11.0-beta.1</p>
+  <h1>What is<br><span>new in 0.11</span></h1>
+  <p class="sub">A new look, plain words on every screen, and new ways for a bot to buy. These pages walk the same steps as the tour the app opens the first time 0.11 starts, with pictures and the settings behind each one.</p>
+  <div class="chips"><span class="chip">Every new setting starts off</span><span class="chip">Paper first</span><span class="chip">Kill switch ready</span></div>
+  <div class="shot"><img src="img/tour.png" alt="Home with the first tour card open"></div>
+  <p class="cap">The tour opens by itself once. Take it again any time from Settings, Help</p>
+  <div class="foot"><span>Lazy Ventures Inc.</span><span>Beta software · use only money you can afford to lose</span></div>
+</section>
+
+<!-- 2 · Look and words -->
+<section class="sheet">
+  <div class="run"><span class="tag">LE</span><span class="word">LAZYEDGE</span><span class="grow"></span><span class="crumb">Update guide · Reading the app</span></div>
+  <p class="kicker">01 · The look and the words</p>
+  <h1>One orange, plain words</h1>
+  <p class="lede">The app now follows the LazyEdge broadcast look. Orange means two things only: <span class="ours">our number</span>, and the one button that matters on a screen. Every other button is an outline, and every code the engine used to print is now a sentence.</p>
+
+  <div class="grid2">
+    <div class="card">
+      <h3>Decisions in words</h3>
+      <p class="small muted">The Decisions card on Home says what each bot did and why. A skip names the check that stopped it.</p>
+      <ul class="log">
+        <li><span>8:41 PM</span><span>Skipped: Edge is under your minimum</span></li>
+        <li><span>8:41 PM</span><span>Skipped: Another live bot already holds this pregame pick</span></li>
+        <li><span>8:43 PM</span><span>Placed</span></li>
+        <li><span>8:44 PM</span><span>Filled</span></li>
+        <li><span>9:58 PM</span><span>Sold on the run</span></li>
+      </ul>
+      <p class="small muted" style="margin-top: 8px">Sample lines. Each venue card above it opens that venue's own record, and the Kalshi card lists the rewards Kalshi paid you by month.</p>
+    </div>
+    <div class="card">
+      <h3>The edge, graded</h3>
+      <p class="small muted">The Live board on the Bots screen groups every published play by game. The Edge column now carries a word.</p>
+      <table>
+        <tr><th>Play</th><th>Ours</th><th>Price</th><th>Edge</th></tr>
+        <tr><td>Road Team to win</td><td class="n-ours">61%</td><td class="n-mkt">54c</td><td><span class="pill good">Edge +7</span></td></tr>
+        <tr><td>Home Team over 221.5</td><td class="n-ours">55%</td><td class="n-mkt">52c</td><td><span class="pill warn">Thin +3</span></td></tr>
+        <tr><td>A Player 20+ points</td><td class="n-ours">48%</td><td class="n-mkt">51c</td><td><span class="pill bad">Against</span></td></tr>
+      </table>
+      <p class="small muted" style="margin-top: 8px">Sample rows with made up names.</p>
+    </div>
+  </div>
+
+  <table style="margin-top: 18px">
+    <tr><th>Word</th><th>When</th><th>What it means for you</th></tr>
+    <tr><td><span class="pill good">Edge</span></td><td class="num">5 points or more</td><td>Our chance beats the price by enough to pay the fee and still be worth taking.</td></tr>
+    <tr><td><span class="pill warn">Thin</span></td><td class="num">0 to 5 points</td><td>Ahead on paper, but the fee takes most of it. Most bots skip these by default.</td></tr>
+    <tr><td><span class="pill bad">Against</span></td><td class="num">Under 0</td><td>The market rates this play higher than we do. A bot never buys it on edge.</td></tr>
+  </table>
+  <p class="small muted" style="margin-top: 10px">When the edge is missing, the column says why, for example that the price is too old to trust. Hover any <span class="ui">?</span> in the app for the same explanation.</p>
+
+  <div class="foot"><span>LazyEdge 0.11 update guide</span><span>2</span></div>
+</section>
+
+<!-- 3 · New ways to buy -->
+<section class="sheet">
+  <div class="run"><span class="tag">LE</span><span class="word">LAZYEDGE</span><span class="grow"></span><span class="crumb">Update guide · Bots</span></div>
+  <p class="kicker">02 · Bots, Advanced</p>
+  <h1>New ways for a bot to buy</h1>
+  <p class="lede">Open a bot on the Bots screen and its Advanced settings. Each of these is off until you switch it on, so nothing about a bot you already run changes by updating.</p>
+
+  <div class="stack">
+    <div class="feature">
+      <div>
+        <h2>How it buys</h2>
+        <p>Take the ask, as before, or <b>bid under the ask first, then take</b>. The bot rests a bid a cent or two under the ask and waits. If nobody sells to it in time, it takes the ask, but only if the play still passes every check.</p>
+        <p class="small muted"><b>Bid waits</b> is how long, in seconds. <b>Bid under the ask by</b> is how many cents. Best before a game starts; in game, resting bids tend to fill only when the price is moving against you.</p>
+      </div>
+      <div><div class="shot"><img src="img/buy.png" alt="How it buys, Bid waits and Bid under the ask by"></div></div>
+    </div>
+    <div class="feature">
+      <div>
+        <h2>Comeback runs</h2>
+        <p>An NBA bot set to <b>On</b> buys only the team that is behind, from the third quarter, inside the deficit you set, and only when teams in that spot have come back often enough. No other play reaches that bot.</p>
+        <p class="small muted"><b>Down at least</b> and <b>Down at most</b> set the deficit. <b>Gets back within 3</b> is the measured chance from that spot. <b>Points cut lately</b> waits for a run to start.</p>
+      </div>
+      <div><div class="shot"><img src="img/run.png" alt="Comeback runs and its four settings"></div></div>
+    </div>
+    <div class="feature">
+      <div>
+        <h2>One add to a team it holds</h2>
+        <p>Lets a bot buy a team it already holds once more, in the quarters you pick, when the price has dropped under your cap and our chance is still above the price by your margin.</p>
+        <p class="small muted"><b>Most an add may cost</b> caps the dollars. One add a game, never more.</p>
+      </div>
+      <div><div class="shot"><img src="img/add.png" alt="One add to a team it holds and its settings"></div></div>
+    </div>
+  </div>
+
+  <div class="foot"><span>LazyEdge 0.11 update guide</span><span>3</span></div>
+</section>
+
+<!-- 4 · Props and combos -->
+<section class="sheet">
+  <div class="run"><span class="tag">LE</span><span class="word">LAZYEDGE</span><span class="grow"></span><span class="crumb">Update guide · Props and combos</span></div>
+  <p class="kicker">03 · Props and combos</p>
+  <h1>Threes, even lines, graded combos</h1>
+
+  <div class="feature" style="margin-top: 6px">
+    <div>
+      <h2>Threes made props</h2>
+      <p>NBA three pointers made now trade beside points, rebounds and assists. <b>Every bot you had before starts with threes switched off</b>: both 3PM sides are ticked under <b>Prop sides switched off</b>. Untick them on a bot that should trade threes.</p>
+      <h2 style="margin-top: 14px">Prop line</h2>
+      <p>The feed's line, as before, or only rungs priced near even, where a win pays about what it risks.</p>
+    </div>
+    <div><div class="shot"><img src="img/props.png" alt="Prop sides switched off with the two 3PM sides ticked, and Prop line"></div></div>
+  </div>
+
+  <h2 style="margin-top: 22px">Combos, graded and one click</h2>
+  <p class="muted" style="max-width: 6.8in">Every combo on the Combos screen carries a LazyEdge grade against what Kalshi's own prices say it is worth, with the crowd asking for it beside it. <span class="ui">Get price</span> asks Kalshi's market makers for a real quote, <span class="ui">Buy</span> takes it in one click, and an open combo can be locked in or cashed out. Team line combos and The Stack, one leg from every NFL game, are new too.</p>
+  <table style="margin-top: 8px">
+    <tr><th>Grade</th><th>Our chance against Kalshi's fair price</th><th>Read it as</th></tr>
+    <tr><td><span class="pill good">A</span></td><td class="num">5 points or more over</td><td>Worth more than it costs by a clear margin.</td></tr>
+    <tr><td><span class="pill good">B</span></td><td class="num">2 to 5 points over</td><td>A small edge before the fee.</td></tr>
+    <tr><td><span class="pill warn">C</span></td><td class="num">Within 2 points</td><td>Priced about right.</td></tr>
+    <tr><td><span class="pill bad">D</span></td><td class="num">2 to 5 points under</td><td>The market likes it more than we do.</td></tr>
+    <tr><td><span class="pill bad">F</span></td><td class="num">More than 5 under</td><td>Usually one leg we think is the wrong side.</td></tr>
+  </table>
+
+  <div class="foot"><span>LazyEdge 0.11 update guide</span><span>4</span></div>
+</section>
+
+<!-- 5 · Maker and Speed -->
+<section class="sheet">
+  <div class="run"><span class="tag">LE</span><span class="word">LAZYEDGE</span><span class="grow"></span><span class="crumb">Update guide · Maker and Speed</span></div>
+  <p class="kicker">04 · Combo maker and advanced screens</p>
+  <h1>Maker and Speed</h1>
+  <p class="lede">The combo maker has its own screen on the menu. Speed is an advanced screen you add from Settings, Preferences. Both are off every time the app starts, and the kill switch turns both off.</p>
+
+  <div class="stack">
+    <div>
+      <div class="shot crop" style="--ar: 1344 / 360"><img src="img/maker.png" alt="The Maker screen, switched off"></div>
+      <p class="cap">Maker · Combo maker</p>
+      <p class="muted small" style="margin-top: 6px"><b>Combo maker</b> answers other traders' NFL and NBA combo requests on Kalshi with a real two sided quote from your account. A quote someone takes is confirmed only if no leg's price moved more than 2 cents and your caps still hold: by default $5 a fill, $10 on one game and $25 open in all. It says why each request went unquoted, and a filled quote is a real position you hold until the games settle.</p>
+    </div>
+    <div class="feature">
+      <div>
+        <h2>Speed, an advanced screen</h2>
+        <p>Switch on <b>Show advanced screens</b> to add Speed to the menu. Its <b>lag tracker</b> times each decided prop rung: when the play happened, when we saw it, and when Kalshi's price showed it.</p>
+        <p class="small muted">Its <b>fast lane</b> buys a rung the box score has already crossed while Kalshi still offers it at or under your price, by default 96c, $5 a play and $25 a night. A stat the league later corrects can still lose. While the fast lane is buying, Speed stays in the menu even with the switch off.</p>
+      </div>
+      <div>
+        <div class="shot"><img src="img/prefs.png" alt="Settings, Preferences with Show advanced screens"></div>
+        <div class="shot crop" style="--ar: 1344 / 560; margin-top: 10px"><img src="img/speed.png" alt="The Speed screen with the lag tracker"></div>
+        <p class="cap">Speed · Lag tracker</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="foot"><span>LazyEdge 0.11 update guide</span><span>5</span></div>
+</section>
+
+<!-- 6 · AI, help and the first start -->
+<section class="sheet">
+  <div class="run"><span class="tag">LE</span><span class="word">LAZYEDGE</span><span class="grow"></span><span class="crumb">Update guide · First start</span></div>
+  <p class="kicker">05 · Your AI and the first start</p>
+  <h1>On your terms</h1>
+
+  <div class="grid2">
+    <div class="card">
+      <h2>Ask LazyEdge</h2>
+      <p class="muted small">The <span class="ui">Ask LazyEdge</span> button answers questions about your bots, your record and the markets, and can draft a change for you to read and apply. In Settings, Keys, <b>What your AI does</b> lets you choose what it may do on its own: answer your questions, watch your bots during live games, write the night recap. A daily limit caps what watching and recaps spend. With no AI key, every plain check still runs.</p>
+    </div>
+    <div class="card">
+      <h2>Help and the tour</h2>
+      <p class="muted small">Settings, Help holds every term in plain English, the same words you see when you hover a <span class="ui">?</span>. The tour sits at the top of it whenever you want it again.</p>
+    </div>
+  </div>
+
+  <div class="shot crop" style="--ar: 1344 / 420; margin-top: 16px"><img src="img/help.png" alt="Settings, Help with the New in 0.11 card"></div>
+  <p class="cap">Settings · Help</p>
+
+  <h2 style="margin-top: 18px">The first time 0.11 starts</h2>
+  <ol class="check">
+    <li><b>Read and accept the updated terms.</b> They changed with this release, so the app asks once.</li>
+    <li><b>Take the tour</b>, or skip it. It takes about a minute.</li>
+    <li><b>Check Prop sides switched off</b> on any props bot that should trade threes, and untick the two 3PM sides there.</li>
+    <li><b>Want Speed?</b> Switch on Show advanced screens in Settings, Preferences.</li>
+    <li><b>Leave the rest as it is.</b> Every new setting starts off, and every bot keeps its mode, its limits and its money.</li>
+  </ol>
+
+  <div class="foot"><span>Lazy Ventures Inc. · Data, not financial advice</span><span>6</span></div>
+</section>
+
+</body>
+</html>

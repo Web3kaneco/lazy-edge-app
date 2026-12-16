@@ -73,7 +73,7 @@ export function matchNflMoneyline(
   return { home: homeT, away: awayT }
 }
 
-// A live NFL player prop from the hot plays (2026-11-23: the owner, "get me the
+// A live NFL player prop from the hot plays (2026-11-23: "get me the
 // props going in NFL"), as the same leg the slips map, so it takes the same
 // Kalshi market: the player's market for the stat, at the rung of the API's
 // line or the nearest easier one within the stat's limit, never a harder one.

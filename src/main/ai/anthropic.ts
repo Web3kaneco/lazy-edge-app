@@ -1,15 +1,26 @@
 // Claude through the official SDK, pinned at 0.133.0 (the 1.x line was three
-// days old when this was written). Default model Claude Opus 5.5 with
-// adaptive thinking; depth maps to effort. Server side refusal fallbacks are
-// on, so a declined request is re-run on a fallback model inside the call
-// rather than leaving a bot with no answer.
+// days old when this was written). Default model Claude Sonnet 5.5 with
+// adaptive thinking (2026-12-06: "lower to Sonnet"; Opus 5.5 cost
+// twice as much for the desk's reads); depth maps to effort. Server side
+// refusal fallbacks are on, so a declined request is re-run on a fallback
+// model inside the call rather than leaving a bot with no answer. Every
+// answer's tokens are counted (ai/meter.ts).
 import Anthropic from '@anthropic-ai/sdk'
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
 import { betaZodTool } from '@anthropic-ai/sdk/helpers/beta/zod'
+import type { AiPurpose } from '@shared/aicost'
 import { vault } from '../store/vault'
+import { AI_NAMES, aiErrorText } from './errors'
+import { meter } from './meter'
 import type { AiProvider, JsonRequest, ToolRequest } from './types'
 
-const DEFAULT_MODEL = 'claude-opus-5-5'
+const DEFAULT_MODEL = 'claude-sonnet-5-5'
+
+const count = (purpose: AiPurpose | undefined, requested: string, m: { model?: string; usage?: { input_tokens?: number | null; output_tokens?: number | null; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null } }): void => {
+  const u = m.usage
+  if (!u) return
+  meter.record(purpose ?? 'questions', m.model || requested, (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0), u.output_tokens ?? 0)
+}
 
 export class AnthropicProvider implements AiProvider {
   readonly id = 'anthropic' as const
@@ -25,8 +36,9 @@ export class AnthropicProvider implements AiProvider {
   }
 
   async json<T>(req: JsonRequest<T>): Promise<T> {
+    const model = req.model || DEFAULT_MODEL
     const response = await this.client().beta.messages.create({
-      model: req.model || DEFAULT_MODEL,
+      model,
       max_tokens: 16000,
       betas: ['server-side-fallback-2026-07-01'],
       fallbacks: 'default',
@@ -38,6 +50,8 @@ export class AnthropicProvider implements AiProvider {
       system: req.system,
       messages: [{ role: 'user', content: req.user }]
     } as any)
+    // Paid for whatever came back, so counted before anything is read.
+    count(req.purpose, model, response as any)
 
     // A refusal from the whole fallback chain, or a truncated answer, is no
     // answer. Never read content before checking why the model stopped.
@@ -65,8 +79,9 @@ export class AnthropicProvider implements AiProvider {
         }
       }
     }))
-    const final = await this.client().beta.messages.toolRunner({
-      model: req.model || DEFAULT_MODEL,
+    const model = req.model || DEFAULT_MODEL
+    const runner = this.client().beta.messages.toolRunner({
+      model,
       max_tokens: 16000,
       betas: ['server-side-fallback-2026-07-01'],
       fallbacks: 'default',
@@ -77,6 +92,10 @@ export class AnthropicProvider implements AiProvider {
       max_iterations: req.maxTurns,
       messages: [{ role: 'user', content: req.user }]
     } as any)
+    // Every turn is billed, the lookups included, so each one is counted.
+    let final: any = null
+    for await (const m of runner as AsyncIterable<any>) { count(req.purpose, model, m); final = m }
+    if (!final) throw new Error('The model gave no answer')
     if (final.stop_reason === 'refusal') throw new Error('The model declined this question')
     const text = final.content.flatMap((b: any) => (b.type === 'text' ? [b.text] : [])).join('').trim()
     if (final.stop_reason === 'tool_use' || !text) throw new Error('The model used every data lookup it was allowed before answering. Ask a narrower question.')
@@ -95,8 +114,7 @@ export class AnthropicProvider implements AiProvider {
       const models = await this.models()
       return { ok: true, detail: `Connected. ${models.length} models available, default ${DEFAULT_MODEL}.` }
     } catch (err) {
-      if (err instanceof Anthropic.AuthenticationError) return { ok: false, detail: 'Anthropic refused the key.' }
-      return { ok: false, detail: (err as Error).message }
+      return { ok: false, detail: aiErrorText(err, AI_NAMES.anthropic) }
     }
   }
 }

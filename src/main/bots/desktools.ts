@@ -1,4 +1,4 @@
-// The desk's data tools (the owner, 2026-11-21: "a data source that can come back
+// The desk's data tools (2026-11-21: "a data source that can come back
 // and forth and answer these questions"). Read only. The model asks; the app
 // calls the Lazy Edge API with the user's own key, or reads the user's own
 // ledger, here on this computer, and hands back a trimmed result. Nothing a
@@ -23,7 +23,7 @@ const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFi
 const r3 = (v: unknown): number | null => { const n = num(v); return n === null ? null : Math.round(n * 1000) / 1000 }
 const list = (body: any): any[] => (Array.isArray(body) ? body : Array.isArray(body?.games) ? body.games : Array.isArray(body?.rows) ? body.rows : [])
 
-const STATS = [['points', '', 'pts', 'current_points'], ['rebounds', 'reb_', 'reb', 'current_rebounds'], ['assists', 'ast_', 'ast', 'current_assists']] as const
+const STATS = [['points', '', 'pts', 'current_points'], ['rebounds', 'reb_', 'reb', 'current_rebounds'], ['assists', 'ast_', 'ast', 'current_assists'], ['threes', '3pm_', '3pm', 'current_threes']] as const
 
 // One player's props in a few fields: the line, our chance of the over, the
 // live price and edge, what he has, and his place in the game.
@@ -174,7 +174,7 @@ export function deskTools(deps: DeskToolDeps): AiTool[] {
     } as AiTool] : []),
     {
       name: 'nba_games_today',
-      description: "Today's NBA games from Lazy Edge with the live state of each: score, period, clock, our home win chance against Kalshi's price, and when a team is down 5 or more from the 3rd quarter, how often teams in that spot came back. Use it to find a game id.",
+      description: "Today's NBA games from LazyEdge with the live state of each: score, period, clock, our home win chance against Kalshi's price, and when a team is down 5 or more from the 3rd quarter, how often teams in that spot came back. Use it to find a game id.",
       input: z.object({}),
       run: async () => {
         const [games, live] = await Promise.all([lazyedge.nbaGamesToday(), lazyedge.nbaLive().catch(() => [])])
@@ -192,7 +192,7 @@ export function deskTools(deps: DeskToolDeps): AiTool[] {
     },
     {
       name: 'nba_props',
-      description: "Lazy Edge's NBA player props: for each player, his place in his game by our points projection, and for points, rebounds and assists the line, our chance of the over (in play, the live likelihood), the live Kalshi price of the over and the edge, what he has so far and his projected final. The bots take whichever side, over or under, our chance favors. Filter by game id and or player name.",
+      description: "LazyEdge's NBA player props: for each player, his place in his game by our points projection, and for points, rebounds, assists and threes the line, our chance of the over (in play, the live likelihood), the live Kalshi price of the over and the edge, what he has so far and his projected final. The bots take whichever side, over or under, our chance favors. Filter by game id and or player name.",
       input: z.object({ game_id: z.string().nullable().describe('A game id from nba_games_today, or null for every game'), player: z.string().nullable().describe('Part of a player name, or null') }),
       run: async ({ game_id, player }: { game_id: string | null; player: string | null }) => {
         const body = await lazyedge.nbaPropsFor(game_id ?? undefined)
@@ -202,7 +202,7 @@ export function deskTools(deps: DeskToolDeps): AiTool[] {
     },
     {
       name: 'nba_combos',
-      description: "Tonight's NBA combo tickets from the Lazy Edge API (/v1/nba/tickets), as the API built them: each ticket's legs with the team, the Kalshi ticker, our chance and the Kalshi price of each leg, our chance that every leg hits (p_all), what the legs cost bought one by one (market_p_all), whether the ticket has locked, and whether a bot that buys the API's combos would ask Kalshi to quote it now, with the reason when not. Use it to show a combo, price it, or check its math.",
+      description: "Tonight's NBA combo tickets from the LazyEdge API (/v1/nba/tickets), as the API built them: each ticket's legs with the team, the Kalshi ticker, our chance and the Kalshi price of each leg, our chance that every leg hits (p_all), what the legs cost bought one by one (market_p_all), whether the ticket has locked, and whether a bot that buys the API's combos would ask Kalshi to quote it now, with the reason when not. Use it to show a combo, price it, or check its math.",
       input: z.object({}),
       run: async () => {
         const body: any = await lazyedge.nbaTickets()
@@ -229,10 +229,10 @@ export function deskTools(deps: DeskToolDeps): AiTool[] {
     },
     {
       name: 'nba_hit_rates',
-      description: "A player's recent record on a stat from Lazy Edge: his game log, averages, and with a line how many of his last 5, last 10 and season games went over it. Use it to test our chance against what the player has done.",
+      description: "A player's recent record on a stat from LazyEdge: his game log, averages, and with a line how many of his last 5, last 10 and season games went over it. Use it to test our chance against what the player has done.",
       input: z.object({
         player: z.string().describe('The player name'),
-        stat: z.string().describe('The stat as the API names it: try points, rebounds or assists, and if the API refuses it, pts, reb or ast'),
+        stat: z.string().describe('The stat as the API names it: try points, rebounds, assists or threes, and if the API refuses it, pts, reb, ast or 3pm'),
         line: z.number().nullable().describe('The line, such as 24.5, or null'),
         games: z.number().int().nullable().describe('How many recent games, or null for the default')
       }),
@@ -241,7 +241,7 @@ export function deskTools(deps: DeskToolDeps): AiTool[] {
     },
     {
       name: 'nba_results',
-      description: "Lazy Edge's graded NBA record for a date: our pregame numbers against the finals, and the live win chance against Kalshi's price by quarter. Use it to judge how honest our numbers have been. Large; ask for one date or one game.",
+      description: "LazyEdge's graded NBA record for a date: our pregame numbers against the finals, and the live win chance against Kalshi's price by quarter. Use it to judge how honest our numbers have been. Large; ask for one date or one game.",
       input: z.object({ date: z.string().nullable().describe('YYYY-MM-DD, the US Eastern slate date, or null for the newest graded night'), game_id: z.string().nullable() }),
       run: async ({ date, game_id }: { date: string | null; game_id: string | null }) => lazyedge.nbaResults(date ?? undefined, game_id ?? undefined)
     },

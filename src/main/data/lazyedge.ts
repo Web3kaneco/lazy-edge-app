@@ -9,7 +9,7 @@ export class NotSignedInError extends Error {}
 
 export async function api<T = any>(path: string, query: Record<string, string | number | boolean | undefined> = {}, post?: unknown): Promise<T> {
   const key = vault.get('lazyedge.apiKey')
-  if (!key) throw new NotSignedInError('No Lazy Edge API key yet. Add one in Settings, Keys.')
+  if (!key) throw new NotSignedInError('No LazyEdge API key yet. Add one in Settings, Keys.')
   const qs = Object.entries(query)
     .filter(([, v]) => v !== undefined)
     .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
@@ -20,8 +20,8 @@ export async function api<T = any>(path: string, query: Record<string, string | 
   } catch (err) {
     // A 402 means the plan is not active right now; the same key works again
     // as soon as it is (agent guide, Account).
-    if (err instanceof HttpError && err.status === 402) throw new PlanInactiveError('Your Lazy Edge plan is not active')
-    if (err instanceof HttpError && err.status === 401) throw new NotSignedInError('Lazy Edge refused the saved API key. Paste a new one in Settings, Keys.')
+    if (err instanceof HttpError && err.status === 402) throw new PlanInactiveError('Your LazyEdge plan is not active')
+    if (err instanceof HttpError && err.status === 401) throw new NotSignedInError('LazyEdge refused the saved API key. Paste a new one in Settings, Keys.')
     throw err
   }
 }
@@ -54,8 +54,13 @@ export const lazyedge = {
   // measured correlation (the combo picker, 2026-12-03).
   nflParlayPrice: (body: unknown) => api<any>('/v1/nfl/parlay/price', {}, body),
   nflEdges: () => api<any>('/v1/nfl/edges', { include_no_edge: true }),
+  // Every starter's prop with our chance at every rung (p_over_ladder), for
+  // the line tracker (combos/lines.ts).
+  nflProps: () => api<any>('/v1/nfl/props'),
   nflBoard: (gameId: string) => api<any>(`/v1/nfl/board/${encodeURIComponent(gameId)}`, { ranked_only: true }),
   nflLivePlays: () => api<any>('/v1/nfl/live-plays', { include_props: true }),
+  // Every player's stat in play with the live Kalshi ladder (the speed lane).
+  nflLiveProps: () => api<any>('/v1/nfl/live-props'),
   mlbEdges: () => api<any>('/v1/mlb/edges'),
   mlbLive: () => api<any>('/v1/mlb/live'),
   // The NBA routes moved beside the other sports' on 2026-10-26; the old

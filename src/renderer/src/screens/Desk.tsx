@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { usdText } from '@shared/aicost'
 import type { DeskRec } from '@shared/desk'
 import { fixText } from '@shared/fixes'
 import { TRIAL_MIN_SETTLED } from '@shared/trials'
@@ -22,7 +23,7 @@ const actionText = (r: DeskRec): string | null =>
 function Chat({ enabled }: { enabled: boolean }) {
   return (
     <div className="card">
-      <h2>Ask Lazy Edge<Tip text="Ask anything about your bots and results, such as how props did in the 3rd quarter this week or why a bot lost tonight. It looks up what it needs and can draft a change for you to apply; it never changes your money settings. The Ask Lazy Edge button at the top opens the same chat on every screen." /></h2>
+      <h2>Ask LazyEdge<Tip text="Ask anything about your bots and results, such as how props did in the 3rd quarter this week or why a bot lost tonight. It looks up what it needs and can draft a change for you to apply; it never changes your money settings. The Ask LazyEdge button at the top opens the same chat on every screen." /></h2>
       {!enabled ? <p className="small muted">Add an AI key on the Keys screen to ask questions.</p> : <AskBody compact />}
     </div>
   )
@@ -51,16 +52,16 @@ export function Desk() {
   return (
     <>
       <h1>Desk</h1>
-      <p className="lede">Watches every bot, every open position and your graded record, and says what to change. Plain checks run every two minutes while the engine runs; your AI reads the whole picture every ten minutes during live games, and learns from how its earlier suggestions turned out. Nothing changes until you press Apply, and it can only pause a bot or narrow what one trades. Money, stakes and live trading stay yours.</p>
+      <p className="lede">Watches every bot, every open position and your graded record, and says what to change. Plain checks run every two minutes while the engine runs. With Watch switched on, your AI reads the whole picture during live games when something changes, at most every 20 minutes, and learns from how its earlier suggestions turned out. Nothing changes until you press Apply, and it can only pause a bot or narrow what one trades. Money, stakes and live trading stay yours.</p>
 
       <div className="grid cols-3">
         <div className="card">
-          <h2>AI<Tip text="The desk uses the first AI key you have set, Claude first. Without one the plain checks still run." /></h2>
-          <div className="stat" style={{ fontSize: 18 }}>{desk.provider ? `${PROVIDER[desk.provider]} ${desk.aiOn ? 'watching' : 'off'}` : 'No AI key'}</div>
-          <div className="stat-label">{desk.aiBusy ? 'reading now…' : `last read ${ago(desk.lastAiAt)}`}</div>
+          <h2>AI<Tip text="The desk uses the first AI key you have set, Claude first. Without one the plain checks still run. What the AI may do, and the daily limit, are on the Keys screen." /></h2>
+          <div className="stat" style={{ fontSize: 18 }}>{desk.provider ? `${PROVIDER[desk.provider]} ${desk.uses.watch ? 'watching' : 'not watching'}` : 'No AI key'}</div>
+          <div className="stat-label">{desk.aiBusy ? 'reading now…' : `last read ${ago(desk.lastAiAt)}`} · AI today {usdText(desk.spend.usd)}, limit {usdText(desk.uses.capUsd)} for watching and recaps</div>
           <div className="row" style={{ marginTop: 10 }}>
-            <button className="btn primary" disabled={busy !== null || desk.aiBusy} onClick={() => run('ask', api.deskAsk)}>{desk.aiBusy || busy === 'ask' ? 'Reading…' : 'Ask now'}</button>
-            {desk.provider && <button className="btn ghost" disabled={busy !== null} onClick={() => run('ai', () => api.deskAi(!desk.aiOn))}>{desk.aiOn ? 'Stop the AI' : 'Let the AI watch'}</button>}
+            <button className="btn primary" disabled={busy !== null || desk.aiBusy} title="One read now, whatever the clock says. It counts toward today's spend." onClick={() => run('ask', api.deskAsk)}>{desk.aiBusy || busy === 'ask' ? 'Reading…' : 'Ask now'}</button>
+            {desk.provider && <button className="btn ghost" disabled={busy !== null} title="Reads only during live games when something changed, at most every 20 minutes and 15 times a day, about 3 to 4 cents a read." onClick={() => run('ai', () => api.deskAi(!desk.uses.watch))}>{desk.uses.watch ? 'Stop watching' : 'Watch during games'}</button>}
           </div>
           {desk.aiError && <p className="err small">{desk.aiError}</p>}
         </div>
@@ -90,7 +91,7 @@ export function Desk() {
             </span>
             <span className="row" style={{ alignItems: 'start' }}>
               {r.trialId ? <span className="pill hot">On paper trial</span> : <>
-                {r.action && <button className="btn primary" disabled={busy !== null} title={actionText(r) ?? ''} onClick={() => run(r.id, () => api.deskApply(r.id))}>{actionText(r)}</button>}
+                {r.action && <button className="btn" disabled={busy !== null} title={actionText(r) ?? ''} onClick={() => run(r.id, () => api.deskApply(r.id))}>{actionText(r)}</button>}
                 {r.action?.kind === 'fix' && <button className="btn ghost" disabled={busy !== null} title="Runs this change on a paper copy beside the bot, so you can compare before it touches the bot." onClick={() => run(r.id, async () => { await api.trialStart(r.id); return api.desk() })}>Try in paper first</button>}
                 <button className="btn ghost" disabled={busy !== null} onClick={() => run(r.id, () => api.deskDismiss(r.id))}>Dismiss</button>
               </>}
@@ -120,7 +121,8 @@ export function Desk() {
 
       <div className="grid cols-2" style={{ marginTop: 14 }}>
         <div className="card">
-          <h2>Tonight's recap<Tip text="Written once the night's last live game ends, or when you ask. With an AI key it reads like a note from the desk; without one it is the plain numbers." /></h2>
+          <h2>Tonight's recap<Tip text="Written once the night's last live game ends, or when you ask. With Write the night recap switched on in Keys it reads like a note from the desk, about 5 cents a night; otherwise it is the plain numbers." /></h2>
+          {!desk.uses.recap && desk.provider && <p className="small muted" style={{ marginTop: 0 }}>Plain numbers only. Switch on Write the night recap on the Keys screen for a written note from your AI.</p>}
           {desk.recap ? <>
             <p className="small muted" style={{ marginTop: 0 }}>{desk.recap.day} · {desk.recap.by === 'ai' ? 'by your AI' : 'from the numbers'} · {ago(desk.recap.at)}</p>
             <div className="small" style={{ whiteSpace: 'pre-wrap' }}>{desk.recap.text}</div>
@@ -142,7 +144,7 @@ export function Desk() {
                 {p.fix && <><br /><span className="small muted">The fix: {fixText(p.fix)}.</span></>}
               </span>
               <span className="row" style={{ alignItems: 'start' }}>
-                {p.fix && <button className="btn primary" disabled={busy !== null} onClick={() => run(p.key, () => api.patternFix(p.key))}>Leave it out</button>}
+                {p.fix && <button className="btn" disabled={busy !== null} onClick={() => run(p.key, () => api.patternFix(p.key))}>Leave it out</button>}
                 {p.fix && <button className="btn ghost" disabled={busy !== null} title="Runs the fix on a paper copy beside the bot, so you can compare before it touches the bot." onClick={() => run(`${p.key}:trial`, () => api.patternTrial(p.key))}>Try in paper first</button>}
                 {p.build && <button className="btn ghost" disabled={busy !== null} title="Makes a paper bot that trades only this pattern, a flat $5, switched on." onClick={() => run(p.key, async () => { await api.patternBot(p.key); return api.desk() })}>Start a paper bot</button>}
               </span>

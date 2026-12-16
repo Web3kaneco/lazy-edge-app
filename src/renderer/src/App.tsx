@@ -9,6 +9,8 @@ import { Account } from './screens/Account'
 import { Board } from './screens/Board'
 import { Bots } from './screens/Bots'
 import { Combos } from './screens/Combos'
+import { Maker } from './screens/Maker'
+import { Speed } from './screens/Speed'
 import { Dashboard } from './screens/Dashboard'
 import { Keys } from './screens/Keys'
 import { Ledger } from './screens/Ledger'
@@ -18,8 +20,10 @@ import { Results } from './screens/Results'
 import { Desk } from './screens/Desk'
 import { Terms } from './screens/Terms'
 import { Preferences } from './screens/Preferences'
-import { getPrefs, setPrefs, shownTheme, usePrefs } from './prefs'
+import { getPrefs, usePrefs } from './prefs'
 import { BrandMark, Segments } from './ui'
+import { Tour } from './Tour'
+import { tourDue } from './tourSteps'
 
 // A few screens, each with a few views (the simple app plan, 2026-11-21). The
 // eleven screens of 0.9 all live on, one tap down. Combos (2026-12-03) is the
@@ -28,12 +32,17 @@ const SCREENS = {
   Home: ['Today', 'Suggestions'],
   Bots: ['My bots', 'Live board'],
   Combos: ['NFL', 'NBA'],
+  // The combo maker (2026-12-07).
+  Maker: ['Combo maker'],
+  // The speed lane (2026-12-08): the lag tracker and the fast lane. An
+  // advanced screen (2026-12-15), in the menu only when Preferences says so.
+  Speed: ['Lag tracker'],
   Results: ['Record', 'Every trade'],
   Settings: ['Preferences', 'Keys', 'Account', 'Help', 'Report a problem', 'Terms']
 } as const
 type Screen = keyof typeof SCREENS
 type View = (typeof SCREENS)[Screen][number]
-const ICONS: Record<Screen, string> = { Home: '⌂', Bots: '◎', Combos: '⧉', Results: '▤', Settings: '⚙' }
+const ICONS: Record<Screen, string> = { Home: '⌂', Bots: '◎', Combos: '⧉', Maker: '⇄', Speed: '⚡', Results: '▤', Settings: '⚙' }
 
 export function App() {
   const prefs = usePrefs()
@@ -44,9 +53,19 @@ export function App() {
   const [keyError, setKeyError] = useState('')
   const [tier, setTier] = useState('')
   const [screen, setScreen] = useState<Screen>(() => getPrefs().startScreen)
-  const [views, setViews] = useState<Record<Screen, View>>({ Home: 'Today', Bots: 'My bots', Combos: 'NFL', Results: 'Record', Settings: 'Preferences' })
+  const [views, setViews] = useState<Record<Screen, View>>({ Home: 'Today', Bots: 'My bots', Combos: 'NFL', Maker: 'Combo maker', Speed: 'Lag tracker', Results: 'Record', Settings: 'Preferences' })
   const go = (s: Screen, v?: View): void => { setScreen(s); if (v) setViews((x) => ({ ...x, [s]: v })) }
   const view = views[screen]
+  // Advanced screens leave the menu when Preferences hides them, except while
+  // the fast lane is buying, so live money is never out of sight.
+  const [laneLive, setLaneLive] = useState(false)
+  useEffect(() => {
+    const read = (): void => { void api.speedLive().then(setLaneLive).catch(() => {}) }
+    read(); const t = setInterval(read, 15_000)
+    return () => clearInterval(t)
+  }, [])
+  const ADVANCED: Screen[] = ['Speed']
+  const shown = (s: Screen): boolean => !ADVANCED.includes(s) || prefs.advancedScreens || (s === 'Speed' && laneLive) || screen === s
   const [menu, setMenu] = useState(false)
   // A click anywhere else closes the Stop everything menu.
   useEffect(() => {
@@ -65,6 +84,8 @@ export function App() {
   const notices = useNotices()
   const [cashing, setCashing] = useState(false)
   const [asking, setAsking] = useState(false)
+  // The what's new walk through, once per version (tourSteps.ts).
+  const [touring, setTouring] = useState(tourDue)
   const [cashed, setCashed] = useState<(CashOutResult & { why?: string }) | { error: string } | null>(null)
   // The day profit lock cashes out on its own; its result shows the same way.
   useEffect(() => window.lazyedge.on('cashOut', (r) => { setCashed(r); void api.account().then(setAccount) }), [])
@@ -112,7 +133,6 @@ export function App() {
   // The dot follows the engine: green when its last check ran cleanly, red
   // when it hit an error, amber when the kill switch holds, grey when stopped.
   const health = halted ? 'warn' : !engine?.running ? '' : engine.lastError ? 'bad' : 'good'
-  const darkNow = shownTheme(prefs) === 'dark'
   const cashOut = async (): Promise<void> => {
     setCashing(true)
     try { const r = await api.cashOut(); if (r) setCashed(r) } catch (e) { setCashed({ error: (e as Error).message }) }
@@ -123,7 +143,7 @@ export function App() {
   return (
     <div className="app">
       <header className="top">
-        <BrandMark />
+        <span data-tour="brand"><BrandMark /></span>
         <span className="badge beta" title="Beta software: unfinished and still being tested. Use only money you can afford to lose.">v{__APP_VERSION__}</span>
         <span className="divider" />
         {/* One status line: is it running, is real money on, is it healthy. */}
@@ -137,8 +157,7 @@ export function App() {
           {engine?.lastError && <><span className="sep">·</span><span className="bad">last check failed</span></>}
         </span>
         <span className="grow" />
-        <button className={`btn ${asking ? 'primary' : ''}`} onClick={() => setAsking(!asking)} title="Ask about your bots, your record or the markets. It looks things up and can draft a change for you to apply.">Ask Lazy Edge</button>
-        <button className="icon-btn" onClick={() => setPrefs({ theme: darkNow ? 'light' : 'dark' })} title={darkNow ? 'Light mode' : 'Dark mode'} aria-label={darkNow ? 'Switch to light mode' : 'Switch to dark mode'}>{darkNow ? '☀' : '☾'}</button>
+        <button data-tour="ask" className={`btn ${asking ? 'on' : ''}`} onClick={() => setAsking(!asking)} title="Ask about your bots, your record or the markets. It looks things up and can draft a change for you to apply.">Ask LazyEdge</button>
         {!engine?.running && <button className="btn primary" onClick={() => api.start()}>Start</button>}
         {halted && <button className="btn" onClick={() => void kill(false)}>Release kill switch</button>}
         <span className="menu-wrap">
@@ -165,14 +184,14 @@ export function App() {
       {cashed && <CashOutNote result={cashed} onClose={() => setCashed(null)} />}
       <div className="shell">
         <aside className="side">
-          {(Object.keys(SCREENS) as Screen[]).map((s) => (
-            <button key={s} className={`nav ${screen === s ? 'on' : ''}`} onClick={() => setScreen(s)}><span className="ico">{ICONS[s]}</span>{s}</button>
+          {(Object.keys(SCREENS) as Screen[]).filter(shown).map((s) => (
+            <button key={s} data-tour={`nav-${s}`} className={`nav ${screen === s ? 'on' : ''}`} onClick={() => setScreen(s)}><span className="ico">{ICONS[s]}</span>{s}</button>
           ))}
           <div className="spacer" />
           <div className="beta-note">Version {__APP_VERSION__}. Beta test software that may have faults. Use only money you can afford to lose.</div>
           <div className="foot">
             <span className={`dot ${health}`} />
-            <span>{tier ? `Lazy Edge API, ${tier}` : 'Lazy Edge API'}</span>
+            <span>{tier ? `LazyEdge API, ${tier}` : 'LazyEdge API'}</span>
           </div>
         </aside>
         <div className="main">
@@ -180,10 +199,10 @@ export function App() {
             <div className="notices">
               <div className="notice urgent">
                 <div className="notice-text">
-                  <b>{signedIn ? 'Your Lazy Edge API key is not working' : 'No Lazy Edge API key yet'}</b>
+                  <b>{signedIn ? 'Your LazyEdge API key is not working' : 'No LazyEdge API key yet'}</b>
                   <span>{signedIn ? keyError : 'Bots have no data to trade on until you add one. Make a key at lazyedge.net/settings and paste it in Settings, Keys.'}</span>
                 </div>
-                <button className="btn primary" onClick={() => go('Settings', 'Keys')}>{signedIn ? 'Open Keys' : 'Add key'}</button>
+                <button className="btn" onClick={() => go('Settings', 'Keys')}>{signedIn ? 'Open Keys' : 'Add key'}</button>
               </div>
             </div>
           )}
@@ -197,12 +216,14 @@ export function App() {
               {view === 'My bots' && <Bots advancedOpen={prefs.advancedOpen} />}
               {view === 'Live board' && <Board engine={engine} />}
               {(view === 'NFL' || view === 'NBA') && <Combos key={view} sport={view} />}
+              {view === 'Combo maker' && <Maker />}
+              {view === 'Lag tracker' && <Speed />}
               {view === 'Record' && <Results />}
               {view === 'Every trade' && <Ledger onReport={(id) => { setReportTicket(id); setReportKind(undefined); go('Settings', 'Report a problem') }} />}
               {view === 'Preferences' && <Preferences />}
               {view === 'Keys' && <Keys onLazyEdgeChange={refresh} />}
               {view === 'Account' && account && <Account account={account} onSaved={setAccount} />}
-              {view === 'Help' && <Help />}
+              {view === 'Help' && <Help onTour={() => setTouring(true)} />}
               {view === 'Report a problem' && <Report ticketId={reportTicket} startKind={reportKind} />}
               {view === 'Terms' && <Terms acceptedAt={termsAt} />}
             </div>
@@ -210,6 +231,7 @@ export function App() {
         </div>
       </div>
       <AskPanel open={asking} onClose={() => setAsking(false)} />
+      {touring && <Tour onStep={(s, v) => go(s as Screen, v as View | undefined)} onClose={() => setTouring(false)} />}
     </div>
   )
 }

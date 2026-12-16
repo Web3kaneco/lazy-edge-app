@@ -1,4 +1,4 @@
-// The honest chance (the owner, 2026-11-21): an edge is only money if our chance is
+// The honest chance (2026-11-21): an edge is only money if our chance is
 // true at the price. Chasing every edge keeps buying the side that is losing,
 // because a model a little hopeful about comebacks makes the trailing team
 // look underpriced, and it loses more often than the edge says.

@@ -1,3 +1,4 @@
+import { phaseName } from '@shared/gatewords'
 import { useEffect, useMemo, useState } from 'react'
 import { defaultBot } from '@shared/ruleset'
 import { limitsSummary } from '@shared/limits'
@@ -89,7 +90,7 @@ export function Bots({ advancedOpen = false }: { advancedOpen?: boolean }) {
   }
 
   // What the card must say in red or amber: anything in Advanced that stops
-  // the bot or cancels what its sentence says (CLAUDE.md rule 3). The audit
+  // the bot or cancels what its sentence says (every limit shows where it applies). The audit
   // runs on the card as edited, switched on, so an off bot shows what would
   // stop it once it is on; checks naming two bots show on both.
   const findings = useMemo((): Finding[] => {
@@ -210,10 +211,20 @@ export function Bots({ advancedOpen = false }: { advancedOpen?: boolean }) {
                 </Field>
               )}
               {edit.market.lanes.includes('PROP') && (
-                <Field label="Prop sides switched off" tip="A ticked stat and side is never bought by this bot. Across 503 graded props to 23 November, rebound unders hit 54% where we said 70% and lost $101 over 83, while rebound overs made $34 over 80." hint={edit.market.propSidesOff.length === 0
+                <Field label="Prop sides switched off" tip={`${tip('Prop sides switched off')} Across 503 graded props to 23 November, rebound unders hit 54% where we said 70% and lost $101 over 83, while rebound overs made $34 over 80.`} hint={edit.market.propSidesOff.length === 0
                   ? 'None: every stat and side is bought.'
                   : `Never buys ${edit.market.propSidesOff.join(', ')}.`}>
                   <Chips options={PropSide.options} value={edit.market.propSidesOff} onChange={(v) => set((b) => { b.market.propSidesOff = PropSide.options.filter((o) => v.includes(o)) })} />
+                </Field>
+              )}
+              {edit.market.lanes.includes('PROP') && (
+                <Field label="Prop line" tip="By Q2 the feed's one line has often drifted to 75 to 85c on our side, where a win pays about $1 and a loss costs $5. Live props bought at 45 to 55c made 7.1% against under 1% above 65c, all nights to 4 December. Near even reads Kalshi's whole ladder and estimates the chance on the rungs next to the feed's line until the feed gives a chance for every rung." hint={edit.market.propLine === 'even'
+                  ? "In game, buys only near even: the feed's line when our side is priced 38 to 62c, otherwise the next rung priced 40 to 60c with the best estimated edge, otherwise nothing. Pregame props keep the feed's line."
+                  : "Buys the feed's line, whatever it costs by then."}>
+                  <select value={edit.market.propLine} onChange={(e) => set((b) => { b.market.propLine = e.target.value as 'api' | 'even' })}>
+                    <option value="api">The feed's line</option>
+                    <option value="even">Nearest even</option>
+                  </select>
                 </Field>
               )}
               <Field label="Labels" tip={tip('Labels')} hint="Too thin to trade, Role already priced in and No price are never traded and cannot be switched on."><Chips options={TradeableLabel.options} tips={tip} names={labelName} value={edit.market.labels} onChange={(v) => set((b) => { b.market.labels = v })} /></Field>
@@ -236,10 +247,13 @@ export function Bots({ advancedOpen = false }: { advancedOpen?: boolean }) {
                 <div className="grid cols-2" style={{ marginTop: 10 }}>
                   <Field label="Which combos" hint={edit.combo.source === 'api'
                     ? "The API's own combos, bought as they are: NBA tickets once they lock, and NFL slips and same-game pairs mapped to Kalshi's prop markets, ranked by our chance over the legs one by one, one combo a day per player. Only the largest trade, the combos a day and paper or live apply; legs per combo and the entry settings are not used."
-                    : "Ties this bot's own plays together into one Kalshi combo."}>
-                    <select value={edit.combo.source} onChange={(e) => set((b) => { b.combo.source = e.target.value as 'built' | 'api' })}>
+                    : edit.combo.source === 'mixed'
+                      ? "LazyEdge's NBA rebounds, assists and points picks and NFL rushing yards picks, the stats its picks have beaten Kalshi's price on this season, each at its main line and Kalshi's mid. Every combo has at least one NBA and one NFL leg, each on a different game. Bought only when a real quote is at or under fair and the minimum edge is left after the fee. Legs per combo, combos a day, the minimum edge, the largest trade and paper or live apply."
+                      : "Ties this bot's own plays together into one Kalshi combo."}>
+                    <select value={edit.combo.source} onChange={(e) => set((b) => { b.combo.source = e.target.value as 'built' | 'api' | 'mixed' })}>
                       <option value="built">Built from this bot's plays</option>
                       <option value="api">The API's combos (NBA tickets, NFL slips)</option>
+                      <option value="mixed">NBA + NFL, LazyEdge's measured legs</option>
                     </select>
                   </Field>
                   {edit.combo.source === 'api'
@@ -271,6 +285,35 @@ export function Bots({ advancedOpen = false }: { advancedOpen?: boolean }) {
                   <option value="pick">Our pick</option>
                 </select>
               </Field>
+              <Field label="Comeback runs" tip={tip('Comeback runs')} hint={edit.entry.run
+                ? 'Buys only the trailing team, from the third quarter, inside the deficit below and when it gets back within 3 often enough. No other play reaches this bot.'
+                : 'Off: an ordinary bot. On: it buys only comeback runs.'}>
+                <select value={edit.entry.run ? 'on' : 'off'} onChange={(e) => set((b) => {
+                  b.entry.run = e.target.value === 'on' ? { minDown: 5, maxDown: 7, minCoverPct: 50, runPts: null } : null
+                  if (b.entry.run) { b.market.sports = ['NBA']; b.market.lanes = ['MONEYLINE']; b.market.phase = 'live'; b.market.quarters = ['Q3', 'Q4']; b.exit.mode = 'run' }
+                })}>
+                  <option value="off">Off</option>
+                  <option value="on">On</option>
+                </select>
+              </Field>
+              {edit.entry.run && <>
+                  <Field label="Down at least" tip={tip('Down at least')} hint={'Points behind, fewest.'}>
+                    <input type="number" min={1} max={30} step={1} value={edit.entry.run.minDown ?? ''} placeholder="off"
+                      onChange={(e) => set((b) => { if (!b.entry.run) return; const v = e.target.value === '' ? null : Math.round(Number(e.target.value)); if (v !== null && Number.isFinite(v)) b.entry.run.minDown = Math.min(30, Math.max(1, v)) })} />
+                  </Field>
+                  <Field label="Down at most" tip={tip('Down at most')} hint={'Points behind, most.'}>
+                    <input type="number" min={1} max={40} step={1} value={edit.entry.run.maxDown ?? ''} placeholder="off"
+                      onChange={(e) => set((b) => { if (!b.entry.run) return; const v = e.target.value === '' ? null : Math.round(Number(e.target.value)); if (v !== null && Number.isFinite(v)) b.entry.run.maxDown = Math.min(40, Math.max(1, v)) })} />
+                  </Field>
+                  <Field label="Gets back within 3" tip={tip('Gets back within 3')} hint={'Measured chance from this spot, percent, at least.'}>
+                    <input type="number" min={0} max={100} step={1} value={edit.entry.run.minCoverPct ?? ''} placeholder="off"
+                      onChange={(e) => set((b) => { if (!b.entry.run) return; const v = e.target.value === '' ? null : Math.round(Number(e.target.value)); if (v !== null && Number.isFinite(v)) b.entry.run.minCoverPct = Math.min(100, Math.max(0, v)) })} />
+                  </Field>
+                  <Field label="Points cut lately" tip={tip('Points cut lately')} hint={edit.entry.run.runPts == null ? 'Off: does not wait for a run to start.' : `Buys once the team has cut ${edit.entry.run.runPts}+ points in the last 3 minutes.`}>
+                    <input type="number" min={1} max={20} step={1} value={edit.entry.run.runPts ?? ''} placeholder="off"
+                      onChange={(e) => set((b) => { if (!b.entry.run) return; const v = e.target.value === '' ? null : Math.round(Number(e.target.value)); b.entry.run.runPts = v === null || !Number.isFinite(v) ? null : Math.min(20, Math.max(1, v)) })} />
+                  </Field>
+              </>}
               {edit.entry.basis === 'pick' && (
                 <Field label="Our chance above the price" tip={tip('Our chance above the price')} hint={edit.entry.pickGapPp === null
                   ? 'Off: the price may be above our chance, up to the top of the band.'
@@ -280,8 +323,8 @@ export function Bots({ advancedOpen = false }: { advancedOpen?: boolean }) {
                 </Field>
               )}
               {edit.entry.basis === 'edge' && <>
-                <NumberField label="Minimum edge" tip={`${tip('Minimum edge')} ${tip('Edge (pp)')}`} suffix="pp" step={0.5} value={edit.entry.minEdgePp} measured={M.entry.minEdgePp} why="UserConfig.min_edge_threshold." onChange={(v) => set((b) => { b.entry.minEdgePp = v })} />
-                <NumberField label="Minimum EV after fees" tip={tip('EV after fees')} suffix="cents" step={0.1} value={edit.entry.minEvCents} measured={M.entry.minEvCents} why="Replaced price caps on 2026-08-31." onChange={(v) => set((b) => { b.entry.minEvCents = v })} />
+                <NumberField label="Minimum edge" tip={`${tip('Minimum edge')} ${tip('Edge (pp)')}`} suffix="pp" step={0.5} value={edit.entry.minEdgePp} measured={M.entry.minEdgePp} why="LazyEdge's own edge bar." onChange={(v) => set((b) => { b.entry.minEdgePp = v })} />
+                <NumberField label="Minimum EV after fees" tip={tip('EV after fees')} suffix="cents" step={0.1} value={edit.entry.minEvCents} measured={M.entry.minEvCents} why="Takes the place of fixed price caps." onChange={(v) => set((b) => { b.entry.minEvCents = v })} />
               </>}
               <Field label="Maximum edge" tip="Our chance minus the price the order would pay, as the most a bot will believe. Far above the market usually means the market knows something our number does not: across 183 settled live bets, edges above 15 points won 9 of 23. Empty is no limit." hint={edit.entry.maxEdgePp === null
                 ? 'Off: no play is too good to take.'
@@ -324,9 +367,9 @@ export function Bots({ advancedOpen = false }: { advancedOpen?: boolean }) {
                   </div>
                 </Field>
               )}
-              <NumberField label="Edge haircut" tip={tip('Edge haircut')} step={0.05} min={0} max={1} value={edit.entry.edgeHaircut} measured={M.entry.edgeHaircut} why="811 graded fills: our p ≥ 0.75 bucket won 62%. 1.0 trades the raw claimed edge." onChange={(v) => set((b) => { b.entry.edgeHaircut = v })} />
+              <NumberField label="Edge haircut" tip={tip('Edge haircut')} step={0.05} min={0} max={1} value={edit.entry.edgeHaircut} measured={M.entry.edgeHaircut} why="Over 811 graded fills, plays we put at 75% or more won 62%, so half the stated edge is kept. 1.0 keeps all of it." onChange={(v) => set((b) => { b.entry.edgeHaircut = v })} />
               <NumberField label="Maximum price age" tip={tip('Maximum price age')} suffix="s" value={edit.entry.maxPriceAgeS} measured={M.entry.maxPriceAgeS} max={180} why="The API nulls an edge against a price older than 180s." onChange={(v) => set((b) => { b.entry.maxPriceAgeS = v })} />
-              <NumberField label="Price band low" tip={tip('Price band')} suffix="cents" value={edit.entry.priceBandC[0]} measured={M.entry.priceBandC[0]} min={1} max={99} why="The hot plays work." onChange={(v) => set((b) => { b.entry.priceBandC = [v, b.entry.priceBandC[1]] })} />
+              <NumberField label="Price band low" tip={tip('Price band')} suffix="cents" value={edit.entry.priceBandC[0]} measured={M.entry.priceBandC[0]} min={1} max={99} why="Where the hot plays have done best." onChange={(v) => set((b) => { b.entry.priceBandC = [v, b.entry.priceBandC[1]] })} />
               <NumberField label="Price band high" tip={tip('Price band')} suffix="cents" value={edit.entry.priceBandC[1]} measured={M.entry.priceBandC[1]} min={1} max={99} onChange={(v) => set((b) => { b.entry.priceBandC = [b.entry.priceBandC[0], v] })} />
               {edit.market.phase !== 'live' && (
                 <Field label="Pregame plays wait until" tip="A pregame play is entered only in the last minutes before the game starts, so the pick and the price have settled. A combos only bot is not held to it, so an early game's leg can go early. Empty enters any time before the start." hint={edit.entry.pregameWindowMin === null
@@ -336,15 +379,19 @@ export function Bots({ advancedOpen = false }: { advancedOpen?: boolean }) {
                     onChange={(e) => set((b) => { const v = e.target.value === '' ? null : Math.round(Number(e.target.value)); b.entry.pregameWindowMin = v === null || !Number.isFinite(v) ? null : Math.min(1440, Math.max(1, v)) })} />
                 </Field>
               )}
-              <Field label="When the price is above the play's value" tip="Skip leaves an overpriced play alone. Bid places a buy below the ask at the highest price that still clears the minimum edge, and leaves it waiting in case the price comes down. Kalshi's fee on a waiting order is about a quarter of the normal fee, but a waiting order fills most often when the price is falling for a reason, like a player heading to the bench. Kalshi only; paper fills it only if the real ask comes down to it." hint={edit.entry.orderType === 'bid'
-                ? `Bids below the ask and waits up to ${edit.entry.bidRestS} seconds for the price to come down.`
-                : 'Skips it.'}>
-                <select value={edit.entry.orderType} onChange={(e) => set((b) => { b.entry.orderType = e.target.value as 'take' | 'bid' })}>
-                  <option value="take">Skip it</option>
-                  <option value="bid">Bid at our value and wait</option>
+              <Field label="How it buys" tip="Take the ask buys at the ask when the play passes and skips an overpriced one. Bid at our value, when overpriced, places a buy below an overpriced ask at the highest price that still clears the minimum edge and leaves it waiting. Bid under the ask first places a buy a cent or two under an ask that passes, waits, and takes the ask on the next look if the bid did not fill and the play still passes; a pregame bid never waits past the start. Kalshi's fee on a waiting order is about a quarter of the normal fee, but a waiting order fills most often when the price is falling for a reason. Kalshi only; paper fills a bid only if the real ask comes down to it." hint={edit.entry.orderType === 'bid'
+                ? `Bids below an overpriced ask and waits up to ${edit.entry.bidRestS} seconds for the price to come down.`
+                : edit.entry.orderType === 'join'
+                  ? `Bids ${edit.entry.joinC}c under the ask and waits up to ${edit.entry.bidRestS} seconds, then takes the ask if the play still passes.`
+                  : 'Takes the ask; skips an overpriced play.'}>
+                <select value={edit.entry.orderType} onChange={(e) => set((b) => { b.entry.orderType = e.target.value as 'take' | 'bid' | 'join' })}>
+                  <option value="take">Take the ask</option>
+                  <option value="bid">Bid at our value when overpriced</option>
+                  <option value="join">Bid under the ask first, then take</option>
                 </select>
               </Field>
-              {edit.entry.orderType === 'bid' && <NumberField label="Bid waits" suffix="s" step={30} min={30} max={3600} value={edit.entry.bidRestS} measured={M.entry.bidRestS} onChange={(v) => set((b) => { b.entry.bidRestS = Math.round(v) })} />}
+              {edit.entry.orderType !== 'take' && <NumberField label="Bid waits" tip={tip('Bid waits')} suffix="s" step={30} min={30} max={3600} value={edit.entry.bidRestS} measured={M.entry.bidRestS} onChange={(v) => set((b) => { b.entry.bidRestS = Math.round(v) })} />}
+              {edit.entry.orderType === 'join' && <NumberField label="Bid under the ask by" tip={tip('Bid under the ask by')} suffix="cents" step={1} min={1} max={5} value={edit.entry.joinC} measured={M.entry.joinC} onChange={(v) => set((b) => { b.entry.joinC = Math.min(5, Math.max(1, Math.round(v))) })} />}
               <Field label="Widest book" tip={tip('Widest book')} hint={edit.entry.maxSpreadC === null
                 ? 'Off: buys into a book of any width.'
                 : `Buys only where the ask is at most ${edit.entry.maxSpreadC}c above the bid. Kalshi books only.`}>
@@ -399,10 +446,10 @@ export function Bots({ advancedOpen = false }: { advancedOpen?: boolean }) {
                 </select>
               </Field>
               {edit.size.sizing === 'kelly' && <NumberField label="Kelly multiplier" tip={`${tip('Kelly')} ${tip('Kelly multiplier')}`} step={0.05} min={0} max={1} value={edit.size.kellyMultiplier} measured={M.size.kellyMultiplier} why="Quarter Kelly." onChange={(v) => set((b) => { b.size.kellyMultiplier = v })} />}
-              <NumberField label="Bankroll" tip={tip('Bankroll')} suffix="$, 0 = live balance" step={10} value={edit.size.bankrollUsd} measured={M.size.bankrollUsd} why="Kelly rides the real balance, the 2026-07-23 fluid bankroll." onChange={(v) => set((b) => { b.size.bankrollUsd = v })} />
+              <NumberField label="Bankroll" tip={tip('Bankroll')} suffix="$, 0 = live balance" step={10} value={edit.size.bankrollUsd} measured={M.size.bankrollUsd} why="Kelly sizes from your real balance as it changes." onChange={(v) => set((b) => { b.size.bankrollUsd = v })} />
               {edit.size.sizing === 'kelly' && <NumberField label="Minimum per trade" tip={tip('Minimum per trade')} suffix="$" step={0.5} value={edit.size.minTradeUsd} measured={M.size.minTradeUsd} why="Below this a trade cannot pay its own fee." onChange={(v) => set((b) => { b.size.minTradeUsd = v })} />}
               <NumberField label="Maximum contracts per trade" tip={tip('Maximum contracts per trade')} value={edit.size.maxContracts} measured={M.size.maxContracts} onChange={(v) => set((b) => { b.size.maxContracts = v })} />
-              <NumberField label="Maximum share of equity per game" tip={tip('Maximum share of equity per game')} step={0.05} min={0} max={1} value={edit.size.maxGameEquityPct} measured={M.size.maxGameEquityPct} why="The 255 contract single game positions." onChange={(v) => set((b) => { b.size.maxGameEquityPct = v })} />
+              <NumberField label="Maximum share of equity per game" tip={tip('Maximum share of equity per game')} step={0.05} min={0} max={1} value={edit.size.maxGameEquityPct} measured={M.size.maxGameEquityPct} why="Keeps one game from piling up too many contracts." onChange={(v) => set((b) => { b.size.maxGameEquityPct = v })} />
             </div>
             {(() => {
               const note = flatRiskNote(edit, botRisk(tickets.filter((t) => t.botId === edit.id)))
@@ -419,7 +466,7 @@ export function Bots({ advancedOpen = false }: { advancedOpen?: boolean }) {
 
             <div className="section">Guards</div>
             <div className="grid cols-2">
-              <NumberField label="No entry in the final" tip={tip('No entry in the final')} suffix="s" value={edit.guards.noEntryFinalS} measured={M.guards.noEntryFinalS} why="The overtime wipeout." onChange={(v) => set((b) => { b.guards.noEntryFinalS = v })} />
+              <NumberField label="No entry in the final" tip={tip('No entry in the final')} suffix="s" value={edit.guards.noEntryFinalS} measured={M.guards.noEntryFinalS} why="Overtime swings are the hardest to hold through." onChange={(v) => set((b) => { b.guards.noEntryFinalS = v })} />
               <NumberField label="Cancel unfilled after" tip={tip('Cancel unfilled after')} suffix="s" value={edit.guards.autoCancelS} measured={M.guards.autoCancelS} min={5} onChange={(v) => set((b) => { b.guards.autoCancelS = v })} />
               <NumberField label="Maximum trades per day" tip={tip('Maximum trades per day')} value={edit.guards.maxTradesPerDay} measured={M.guards.maxTradesPerDay} min={1} onChange={(v) => set((b) => { b.guards.maxTradesPerDay = v })} />
             </div>
@@ -429,20 +476,60 @@ export function Bots({ advancedOpen = false }: { advancedOpen?: boolean }) {
               <Toggle on={edit.guards.noOpposingBets} onChange={(v) => set((b) => { b.guards.noOpposingBets = v })} label={<>Never bet against itself<Tip text={tip('Never bet against itself')} /></>} />
               <Toggle on={edit.guards.oneEntryPerGame} onChange={(v) => set((b) => { b.guards.oneEntryPerGame = v })} label={<>One entry a game<Tip text={tip('One entry a game')} /></>} />
             </div>
+            {edit.market.phase !== 'pregame' && !(edit.combo.only && edit.market.lanes.includes('COMBO')) && (() => {
+              const a = edit.guards.add
+              const quarters = a ? a.quarters.filter((q) => edit.market.quarters.includes(q)) : []
+              return (
+                <div className="grid cols-2" style={{ marginTop: 12 }}>
+                  <Field label="One add to a team it holds" tip="Lets the bot buy a contract it already holds once more on the same game, in game, when the price is low and our number still sits well above it. Every other play on the game still meets One position per market and One entry a game. Replayed 21 November to 12 December: adds on our pick under 60c won 4 of 5, adds at 60 to 80c lost 12c a contract over 12. A lean on few games, not proof. Each refused add is logged by its reason." hint={!a
+                    ? 'Off: never adds to a team it holds.'
+                    : quarters.length === 0
+                      ? <span className="bad">No add can pass: none of {a.quarters.join(', ')} is a quarter this bot trades.</span>
+                      : `Adds once a game in ${quarters.join(', ')}, at ${a.maxPriceC}c or less, when our chance is ${a.minEdgePp}+ points above the price, up to $${a.maxUsd}.`}>
+                    <select value={a ? 'on' : 'off'} onChange={(e) => set((b) => {
+                      b.guards.add = e.target.value === 'on' ? { maxPriceC: 59, minEdgePp: 5, quarters: ['Q2', 'Q3'], maxUsd: Math.min(3, b.size.maxTradeUsd) } : null
+                    })}>
+                      <option value="off">Off</option>
+                      <option value="on">On</option>
+                    </select>
+                  </Field>
+                  {a && <>
+                    <Field label="Adds only in" tip={tip('Adds only in')} hint="The quarters an add may come in.">
+                      <Chips options={Quarter.options} value={a.quarters} onChange={(v) => set((b) => { if (b.guards.add) { const qs = Quarter.options.filter((q) => v.includes(q)); if (qs.length) b.guards.add.quarters = qs } })} />
+                    </Field>
+                    <NumberField label="Adds only at or under" tip={tip('Adds only at or under')} suffix="cents" step={1} min={1} max={99} value={a.maxPriceC} measured={59} onChange={(v) => set((b) => { if (b.guards.add) b.guards.add.maxPriceC = Math.min(99, Math.max(1, Math.round(v))) })} />
+                    <NumberField label="Our chance above the price, adds" tip={tip('Our chance above the price, adds')} suffix="points" step={0.5} min={0} max={50} value={a.minEdgePp} measured={5} onChange={(v) => set((b) => { if (b.guards.add) b.guards.add.minEdgePp = Math.min(50, Math.max(0, v)) })} />
+                    <NumberField label="Most an add may cost" tip={tip('Most an add may cost')} suffix="$" step={1} min={0} value={a.maxUsd} measured={3} onChange={(v) => set((b) => { if (b.guards.add) b.guards.add.maxUsd = Math.max(0, v) })} />
+                  </>}
+                </div>
+              )
+            })()}
 
             <div className="section">Exit</div>
             <div className="grid cols-2">
               <Field label="Exit" tip={`${tip('Exit')} ${tip('Trading both sides')}`} hint={edit.exit.mode === 'hold' ? 'Held until the market settles.' : edit.exit.mode === 'limit' ? 'A sell rests on the book the moment the entry fills.' : edit.exit.mode === 'time'
                 ? `Sells at the bid ${edit.exit.afterMin} minutes after the entry${edit.exit.atQuarterEnd ? ', or at the end of its quarter if that comes first' : ''}, whatever the price.`
+                : edit.exit.mode === 'run' ? `Sells at the bid once the team is back within ${edit.exit.runWithin} points, or down ${edit.exit.runStop} more than when bought, or the bid reaches entry + ${edit.exit.targetC}c.`
+                : edit.exit.mode === 'follow' ? 'Sells at the bid once our number for the side held falls to the market price; held to settlement otherwise.'
                 : 'Sells at the bid once the bid reaches the mark.'}>
                 <select value={edit.exit.mode} onChange={(e) => set((b) => { b.exit.mode = e.target.value as BotSettings['exit']['mode'] })}>
                   <option value="hold">Hold to settlement</option>
                   <option value="limit">Limit exit at entry + target</option>
                   <option value="mark">Cash out at the mark</option>
                   <option value="time">Sell after a set time</option>
+                  <option value="follow">Follow our number</option>
+                  <option value="run">Sell the comeback run</option>
                 </select>
               </Field>
-              {(edit.exit.mode === 'limit' || edit.exit.mode === 'mark') && (
+              {edit.exit.mode === 'run' && <>
+                <Field label="Sell when back within" hint="Points behind or fewer, at any bid.">
+                  <input type="number" min={0} max={10} step={1} value={edit.exit.runWithin} onChange={(e) => set((b) => { const v = Math.round(Number(e.target.value)); if (Number.isFinite(v)) b.exit.runWithin = Math.min(10, Math.max(0, v)) })} />
+                </Field>
+                <Field label="Stop when down more by" hint="Points past the deficit when bought, at any bid.">
+                  <input type="number" min={1} max={20} step={1} value={edit.exit.runStop} onChange={(e) => set((b) => { const v = Math.round(Number(e.target.value)); if (Number.isFinite(v)) b.exit.runStop = Math.min(20, Math.max(1, v)) })} />
+                </Field>
+              </>}
+              {(edit.exit.mode === 'limit' || edit.exit.mode === 'mark' || edit.exit.mode === 'run') && (
                 <NumberField label="Exit target" tip={tip('Exit target')} suffix="cents above entry" step={1} min={1} max={50} value={edit.exit.targetC} measured={M.exit.targetC} onChange={(v) => set((b) => { b.exit.targetC = Math.round(v) })} />
               )}
               {edit.exit.mode === 'time' && (
@@ -544,7 +631,7 @@ function BotList({ bots, problem, selected, onSelect, onToggle, onCreate }: {
     <div className="card">
       <div className="row" style={{ justifyContent: 'space-between', marginBottom: 4 }}>
         <h2 style={{ margin: 0 }}>Your bots</h2>
-        <button className="btn primary" onClick={() => void onCreate()}>New bot</button>
+        <button className="btn" onClick={() => void onCreate()}>New bot</button>
       </div>
       <p className="small muted" style={{ margin: '0 0 10px' }}>
         {bots.length} bots, {on} on{live ? <>, <span className="bad">{live} live</span></> : ', all in paper'}.
@@ -590,6 +677,9 @@ function BotList({ bots, problem, selected, onSelect, onToggle, onCreate }: {
                   {b.size.sizing === 'flat' && <span className="pill lane">flat ${b.size.maxTradeUsd}</span>}
                   {(b.exit.mode === 'limit' || b.exit.mode === 'mark') && <span className="pill lane">exit +{b.exit.targetC}c</span>}
                   {b.exit.mode === 'time' && <span className="pill lane">sell after {b.exit.afterMin}m</span>}
+                  {b.exit.mode === 'follow' && <span className="pill lane">follows our number</span>}
+                  {b.entry.run && <span className="pill lane">comeback runs, down {b.entry.run.minDown} to {b.entry.run.maxDown}</span>}
+                  {b.exit.mode === 'run' && <span className="pill lane">sells the run</span>}
                   {b.decider.kind === 'agent' && <span className="pill lane">agent</span>}
                   {starterOf(b.id) && <span className="pill">starter</span>}
                 </div>
@@ -677,7 +767,7 @@ function Import({ onAdd }: { onAdd: (b: BotSettings) => Promise<void> }) {
           {err && <p className="err">{err}</p>}
           {bot && (
             <div className="note">
-              <p style={{ marginTop: 0 }}><b>{bot.name}</b>, {bot.market.sports.join('/')}, {bot.market.phase}. It will be added switched off and in paper. Read what it changes before you switch it on:</p>
+              <p style={{ marginTop: 0 }}><b>{bot.name}</b>, {bot.market.sports.join('/')}, {phaseName(bot.market.phase)}. It will be added switched off and in paper. Read what it changes before you switch it on:</p>
               <ChangeTable changes={changesFromDefaults(bot)} />
               {bot.decider.kind === 'agent' && <p className="small warn">Uses the agent decider ({bot.decider.provider ?? 'no provider'}) with these instructions: {bot.decider.instructions || '(none)'}</p>}
               <div className="row" style={{ marginTop: 8 }}>
@@ -697,7 +787,7 @@ function Share({ bot }: { bot: BotSettings }) {
   return (
     <div className="note" style={{ marginTop: 14 }}>
       <p style={{ marginTop: 0 }}>Share code for <b>{bot.name}</b>. It holds this bot's settings and nothing else: no trades, results, balances or keys. Whoever imports it gets a new bot, switched off and in paper.</p>
-      <textarea readOnly value={code} onFocus={(e) => e.target.select()} style={{ minHeight: 70, fontFamily: 'var(--mono)', fontSize: 11 }} />
+      <textarea readOnly value={code} onFocus={(e) => e.target.select()} style={{ minHeight: 70, fontFamily: 'var(--mono)', fontSize: 12 }} />
       <div className="row" style={{ marginTop: 8 }}>
         <button className="btn primary" onClick={() => void api.copy(code).then(() => setCopied(true))}>{copied ? 'Copied' : 'Copy code'}</button>
         <span className="small muted">If a bot is doing well for you, post the code with a line on how it ran, and it can be considered for the starter bots everyone gets.</span>
@@ -721,7 +811,7 @@ function ChangeTable({ changes, before = 'Measured default', after = 'This bot' 
   )
 }
 
-// Type what you want and the AI sets the bot (the owner, 2026-11-20). It edits the
+// Type what you want and the AI sets the bot (2026-11-20). It edits the
 // bot that is open, keeps its money settings and whether it runs, and shows
 // every change before anything is saved.
 function AskAi({ bot, onSaved }: { bot: BotSettings; onSaved: (id: string, msg: string) => Promise<void> }) {
@@ -741,7 +831,7 @@ function AskAi({ bot, onSaved }: { bot: BotSettings; onSaved: (id: string, msg: 
     try { setWhy(await api.aiWhy(bot.id)) } catch (e) { setErr((e as Error).message) } finally { setWhyBusy(false) }
   }
 
-  // A question is not a settings change (the owner, 2026-11-21: "it should hit
+  // A question is not a settings change (2026-11-21: "it should hit
   // the API and get that data"). When the draft would change nothing, the same
   // words go to Ask Lazy Edge, which looks things up with its tools, and its
   // answer shows here in place of a refusal.
@@ -806,11 +896,11 @@ function AskAi({ bot, onSaved }: { bot: BotSettings; onSaved: (id: string, msg: 
             onChange={(e) => setSentence(e.target.value)}
           />
           <div className="row">
-            <button className="btn primary" disabled={busy !== null || sentence.trim().length < 6} onClick={() => void ask(false)}>{busy === 'edit' ? 'Working…' : `Change ${bot.name}`}</button>
+            <button className="btn" disabled={busy !== null || sentence.trim().length < 6} onClick={() => void ask(false)}>{busy === 'edit' ? 'Working…' : `Change ${bot.name}`}</button>
             <button className="btn ghost" disabled={busy !== null || sentence.trim().length < 6} onClick={() => void ask(true)}>{busy === 'new' ? 'Working…' : 'Make a new bot'}</button>
-            <button className="btn ghost" disabled={busy !== null || sentence.trim().length < 6} onClick={() => void question()} title="Looks up what the question needs from the Lazy Edge API and your own record, and answers. Changes nothing.">Ask a question</button>
+            <button className="btn ghost" disabled={busy !== null || sentence.trim().length < 6} onClick={() => void question()} title="Looks up what the question needs from the LazyEdge API and your own record, and answers. Changes nothing.">Ask a question</button>
           </div>
-          <span className="small muted">{PROVIDER_NAME[provider]} sets everything but money: trade size, the loss stop and paper or live stay yours. A question is answered from the Lazy Edge data and your record.</span>
+          <span className="small muted">{PROVIDER_NAME[provider]} sets everything but money: trade size, the loss stop and paper or live stay yours. A question is answered from the LazyEdge data and your record.</span>
           {err && <p className="err" style={{ whiteSpace: 'pre-line' }}>{err}</p>}
           {answer && (
             <div className="note" style={{ whiteSpace: 'pre-wrap' }}>

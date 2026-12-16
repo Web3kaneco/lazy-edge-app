@@ -17,7 +17,7 @@ function prop(over: Partial<Signal> = {}): Signal {
     quotes: [{ venue: 'kalshi', contract: 'KXNBAPTS-99JAN01AAABBB-P20', side: 'yes', ask: 0.7, askSize: 100, priceAgeS: 5 }],
     why: null, receivedAt: NOW,
     // Third in his game by projection, inside the starter's top ten.
-    prop: { line: 20.5, soFar: 14, over: true, teamLead: null, rank: 3 },
+    prop: { line: 20.5, soFar: 14, over: true, teamLead: null, rank: 3, liveModel: 'c2', pricedAt: NOW, statsAt: NOW },
     ...over
   }
 }
@@ -27,7 +27,7 @@ const ctx = (): GateContext => ({
   gameExposureUsd: 0, accountOpenExposureUsd: 0, botDailyPnlUsd: 0, accountDailyPnlUsd: 0, botTradesToday: 0
 })
 
-// 2026-11-26: the starter takes the owner's live rules, Q3 and Q4 only.
+// 2026-11-26: the starter takes the live rules, Q3 and Q4 only.
 describe('NBA player props starter, in game Q3 and Q4', () => {
   it('is in game only, Q3 and Q4, flat $5, off and in paper', () => {
     const b = STARTERS.find((s) => s.key === 'nba-props')!.build()

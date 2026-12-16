@@ -1,4 +1,4 @@
-// The combo picker (the owner, 2026-12-03): pregame player prop parlays the app
+// The combo picker (2026-12-03): pregame player prop parlays the app
 // builds from the API's feeds for the trader to price and pick by hand. Not a
 // bot: nothing here buys on its own. Pure, so the screen, the main process and
 // the tests read the same rules.
@@ -15,7 +15,7 @@
 //     /v1/nfl/parlay/price, which uses the measured correlation; a same game
 //     NFL parlay it cannot price is not offered;
 //   - NBA legs stay on different games until the API publishes an NBA
-//     correlation (the owner, 2026-12-03: "we can build a correlation feed for nba
+//     correlation (2026-12-03: "we can build a correlation feed for nba
 //     also"), since multiplying same game legs overstates the chance.
 
 export type ParlaySport = 'NFL' | 'NBA'
@@ -56,14 +56,36 @@ export interface Parlay {
   sport: ParlaySport
   // Built here from the best legs, or one of the API's own slips and same
   // game pairs (the ones the NFL slips bot buys), with its name.
-  source?: 'built' | 'lazy_edge'
+  // 'stack' is the trader's own play (shared/nflstack.ts), never recommended.
+  source?: 'built' | 'lazy_edge' | 'market_first' | 'stack'
   name?: string
+  // Market first (shared/marketfirst.ts): the pair's kind and measured link,
+  // why it makes sense for the player, Kalshi's chances multiplied, the most
+  // worth paying, and the card's sentence.
+  system?: 'market_first'
+  pairKind?: string
+  // A team line combo's kind (shared/teamcombos.ts), so Add a leg grows it
+  // from the same list.
+  teamKind?: 'moneyline' | 'spread' | 'both'
+  feedLift?: number
+  sense?: string
+  market?: number
+  maxPriceC?: number
+  words?: string
+  // Where the maker estimate came from, and whether makers likely ask more
+  // than the pair is worth (shown folded away, never recommended).
+  makerFrom?: 'record' | 'prior'
+  pricedOut?: boolean
   // One of the few the picker recommends across every source (recommend()).
   recommended?: boolean
   // Shown by Show filtered out on the feed's own chances: whether our rules
   // would leave it out, and what they make of it.
   outside?: boolean
   rulesNote?: string
+  // Lazy Edge's own view where the card's chance is Kalshi's (market first,
+  // the Stack), and today's crowd on Kalshi (shared/legrade.ts).
+  le?: import('./legrade').LeView
+  crowd?: import('./legrade').Crowd
   legs: PickLeg[]
   chance: number
   chanceBy: 'lazy_edge' | 'multiplied'
@@ -88,7 +110,7 @@ export interface Parlay {
 export const LEG_RULES = { minAskC: 10, maxAskC: 90, minGapPp: 5, maxGapPp: 20, minEdgePp: 0.5, pool: 24, perLeg: 2 } as const
 
 // How much of our gap over the market has come true, by the size of the gap
-// (the owner, 2026-12-03: "we know that certain edges that are too large are wrong
+// (2026-12-03: "we know that certain edges that are too large are wrong
 // so need to use what we know"). From the nightly report's grading of every
 // prop the bots passed over, 78 games through 2 Dec: where we said 5 to 10
 // points over the market, plays hit 58% of the way from the market to us; 10
@@ -111,7 +133,7 @@ export function trustedChance(rawP: number, marketP: number, trust: readonly { f
 
 export const STAT_WORDS: Record<string, string> = {
   pass_yds: 'passing yards', rush_yds: 'rushing yards', rec_yds: 'receiving yards', receptions: 'catches',
-  pts: 'points', reb: 'rebounds', ast: 'assists'
+  pts: 'points', reb: 'rebounds', ast: 'assists', '3pm': 'threes'
 }
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : null)
@@ -143,7 +165,7 @@ export interface NbaComboRow {
   nBoth: number | null
 }
 
-// Which pairs to offer (the API team's note on the far rungs, 2026-12-03):
+// Which pairs to offer (far rungs, 2026-12-03):
 // both legs between 20% and 80%, the range the pairs backtest graded (lines
 // near each player's usual night); not nested, where one leg all but
 // implies the other ("5+ threes" with "15+ points" is one bet, and its lift
@@ -198,8 +220,7 @@ function leg(x: Omit<PickLeg, 'id' | 'gameCode' | 'edgePp' | 'rawP' | 'honest'>)
 // shared/honest.ts reads it: how much to lower a chance (never raise it).
 export type RecordShift = (side: 'favorite' | 'underdog', rawP: number) => { shift: number; note: string } | null
 
-// One leg under our rules, at the ask it can be bought for now (the owner,
-// 2026-12-03: the picker and the bots on the same rules):
+// One leg under our rules, at the ask it can be bought for now (2026-12-03: the picker and the bots on the same rules):
 //   - a gap over 20 points is model error, and the leg is refused;
 //   - a gap of 5 to 20 is cut to the share that has come true at that size;
 //   - a gap under 5 has not come true at all, so the leg counts at the
@@ -239,7 +260,7 @@ export function honestLegs(legs: PickLeg[], record: RecordShift = () => null, tr
 }
 const pct = (p: number): string => `${Math.round(p * 1000) / 10}%`
 
-// Show filtered out (the owner, 2026-12-03: "a button to lower the edge to
+// Show filtered out (2026-12-03: "a button to lower the edge to
 // see combos that are being filtered out"): legs on the feed's own chance,
 // uncut, any gap over the ask. Never recommended; each parlay says what our
 // rules make of it (rulesVerdict).
@@ -298,7 +319,7 @@ export function nbaPropLegs(body: unknown, now: number): PickLeg[] {
       if (/\bOUT\b|INACTIVE|DOUBTFUL/i.test(String(p?.availability ?? ''))) continue
       const player = String(p?.player_name ?? '').trim()
       if (!player) continue
-      for (const [stat, pre] of [['pts', ''], ['reb', 'reb_'], ['ast', 'ast_']] as const) {
+      for (const [stat, pre] of [['pts', ''], ['reb', 'reb_'], ['ast', 'ast_'], ['3pm', '3pm_']] as const) {
         if (String(p[`${stat}_venue`] ?? '').toLowerCase() !== 'kalshi') continue
         const ticker = typeof p[`${stat}_market_id`] === 'string' ? p[`${stat}_market_id`] : ''
         const line = num(p[`${pre}market_line`])
@@ -330,9 +351,12 @@ export function usableLegs(legs: PickLeg[], now: number): PickLeg[] {
 }
 
 // Whether a leg can join these: never the same player and stat twice (two
-// rungs of one ladder), and for the NBA never two legs on one game.
+// rungs of one ladder), for the NBA never two legs on one game, and never two
+// on one game when either is a team line (moneyline or spread), where one
+// all but decides the other.
+const TEAM = new Set(['moneyline', 'spread'])
 export function fits(legs: PickLeg[], l: PickLeg): boolean {
-  return legs.every((x) => x.id !== l.id && !(x.player === l.player && x.stat === l.stat) && (l.sport === 'NFL' || x.gameCode !== l.gameCode))
+  return legs.every((x) => x.id !== l.id && !(x.player === l.player && x.stat === l.stat) && ((l.sport === 'NFL' && !TEAM.has(l.stat) && !TEAM.has(x.stat)) || x.gameCode !== l.gameCode))
 }
 
 export const sameGame = (legs: PickLeg[]): boolean => new Set(legs.map((l) => l.gameCode)).size < legs.length
@@ -343,7 +367,7 @@ export const sameGame = (legs: PickLeg[]): boolean => new Set(legs.map((l) => l.
 // the legs bought one by one, times the same lift our chance carries over the
 // legs multiplied. Kalshi's makers price correlation too, so comparing a
 // correlated chance with the legs one by one would show an edge that no quote
-// will ever give (the owner, 2026-12-03: show the ones we recommend, honestly).
+// will ever give (2026-12-03: show the ones we recommend, honestly).
 // Legs on different games carry no lift, and the two prices are the same.
 export function parlayOf(legs: PickLeg[], chance?: number): Parlay {
   const c = chance ?? legs.reduce((p, l) => p * l.ourP, 1)
@@ -377,6 +401,45 @@ export function buildParlays(legs: PickLeg[], count: number): Parlay[] {
   return out
 }
 
+// How much risk the trader takes on combos (2026-12-06: "our risk
+// level is a little too low sometimes, is there a risk factor we can
+// adjust"). Risk is the size of the payout and the swings, never whether an
+// edge is needed: at every level Buy still needs a quote under what the
+// combo is worth after our record's cut. Low is how combos were picked
+// before, with long shots under 25% left out.
+export type ComboRisk = 'low' | 'medium' | 'high'
+export const COMBO_RISK: Record<ComboRisk, { maxLegs: number; minChance: number; legLo: number; legHi: number }> = {
+  low: { maxLegs: 2, minChance: 0.25, legLo: 0.3, legHi: 0.7 },
+  medium: { maxLegs: 3, minChance: 0.15, legLo: 0.25, legHi: 0.75 },
+  high: { maxLegs: 4, minChance: 0.08, legLo: 0.2, legHi: 0.8 }
+}
+export const riskWords = (r: ComboRisk): string => {
+  const x = COMBO_RISK[r]
+  return `up to ${x.maxLegs} legs, at least a ${Math.round(x.minChance * 100)}% chance (about ${Math.round(1 / x.minChance - 1)} to 1), linked pair legs ${Math.round(x.legLo * 100)} to ${Math.round(x.legHi * 100)}c`
+}
+
+// Each of the best parlays grown a leg at a time up to `maxLegs`, with the
+// leg that leaves the best edge, keeping every size. A grown parlay that
+// loses its edge is dropped.
+export function growParlays(parlays: Parlay[], pool: PickLeg[], maxLegs: number, fit: (legs: PickLeg[], l: PickLeg) => boolean = fits, count = 12): Parlay[] {
+  const out = [...parlays]
+  let level = parlays.slice(0, count)
+  while (level.length && level[0]!.legs.length < maxLegs) {
+    const next: Parlay[] = []
+    for (const p of level) {
+      let best: Parlay | null = null
+      for (const l of pool.slice(0, LEG_RULES.pool)) {
+        if (!fit(p.legs, l)) continue
+        const g = parlayOf([...p.legs, l])
+        if (!best || g.edgePp > best.edgePp) best = g
+      }
+      if (best && best.edgePp > 0 && !out.some((x) => x.id === best!.id)) { out.push(best); next.push(best) }
+    }
+    level = next
+  }
+  return out
+}
+
 // The next best leg for a parlay: the one that fits and leaves the best edge,
 // or null when none fits.
 export function nextLeg(p: Parlay, legs: PickLeg[]): PickLeg | null {
@@ -389,7 +452,7 @@ export function nextLeg(p: Parlay, legs: PickLeg[]): PickLeg | null {
   return best?.l ?? null
 }
 
-// The few we recommend (the owner, 2026-12-03: "a variety but show the ones we
+// The few we recommend (2026-12-03: "a variety but show the ones we
 // recommend"): from every source together, Lazy Edge's pairs and slips and
 // the ones built here, the best edge after our rules first, at least 2
 // points of edge and a 12% chance (no long shots), and never two that share a
@@ -401,6 +464,7 @@ export function recommend(parlays: Parlay[]): Parlay[] {
   const picked = new Set<string>()
   for (const p of [...parlays].sort((a, b) => b.edgePp - a.edgePp)) {
     if (picked.size >= RECOMMEND.count) break
+    if (p.source === 'stack') continue
     if (p.edgePp < RECOMMEND.minEdgePp || p.chance < RECOMMEND.minChance) continue
     const who = p.legs.map((l) => l.player.toLowerCase())
     if (who.some((w) => players.has(w))) continue
@@ -435,6 +499,11 @@ export interface PickQuote {
   payoutUsd: number
   // Until a live fill confirms how Kalshi's quotes read, a combo is one contract.
   probe: boolean
+  // Market first: the quote is over the most worth paying, so Buy is refused.
+  overMax?: boolean
+  // Combo system v2 (shared/combov2.ts): fair at the legs' Kalshi mids, the
+  // honest chance from each leg's shown edge, and whether the quote clears it.
+  v2?: { ok: boolean; why: string; fairC: number; honestC: number }
   expiresAt: number
   why: string
 }

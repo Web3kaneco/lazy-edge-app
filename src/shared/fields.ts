@@ -14,6 +14,7 @@ const NAMES: Record<string, string> = {
   'market.venues': 'Venues',
   'market.propTopPlayers': "Props on the game's top players only",
   'market.propSidesOff': 'Prop sides switched off',
+  'market.propLine': 'Prop line',
   'entry.underEdgePp': 'Prop unders only at an edge of (points)',
   'entry.underFirstMin': 'Prop unders only in the first minutes of a quarter',
   'entry.minEdgePp': 'Minimum edge (points)',
@@ -29,8 +30,9 @@ const NAMES: Record<string, string> = {
   'entry.pickGapPp': 'Our pick priced under our number by (points)',
   'entry.maxSpreadC': 'Widest book (cents)',
   'entry.pregameWindowMin': 'Pregame plays wait until (minutes before the start)',
-  'entry.orderType': "When the price is above the play's value",
+  'entry.orderType': 'How it buys',
   'entry.bidRestS': 'Bid waits (seconds)',
+  'entry.joinC': 'Bid under the ask by (cents)',
   'size.sizing': 'Sizing',
   'size.maxTradeUsd': 'Largest trade ($)',
   'size.minTradeUsd': 'Smallest trade ($)',
@@ -47,6 +49,11 @@ const NAMES: Record<string, string> = {
   'guards.onePositionPerMarket': 'One position a contract',
   'guards.noOpposingBets': 'Never bet against itself',
   'guards.oneEntryPerGame': 'One entry a game',
+  'guards.add': 'One add to a team it holds',
+  'guards.add.maxPriceC': 'Adds only at or under (cents)',
+  'guards.add.minEdgePp': 'Adds only this far under our number (points)',
+  'guards.add.quarters': 'Adds only in',
+  'guards.add.maxUsd': 'Most an add may cost ($)',
   'guards.autoCancelS': 'Cancel an unfilled order after (seconds)',
   'guards.maxDailyDrawdownUsd': 'Daily loss stop ($)',
   'guards.maxTradesPerDay': 'Most trades a day (live)',
@@ -66,6 +73,8 @@ export function fieldName(path: string): string {
 }
 
 export function fieldValue(path: string, v: unknown): string {
+  if (path === 'guards.add' && (v === null || v === undefined)) return 'off'
+  if (path === 'guards.add' && typeof v === 'object') { const a = v as { maxPriceC: number; minEdgePp: number; quarters: string[]; maxUsd: number }; return `${a.quarters.join(', ')}, at ${a.maxPriceC}c or less, ${a.minEdgePp}+ points under our number, up to $${a.maxUsd}` }
   if (v === null || v === undefined) return path.includes('maxTrailing') || path.includes('pickGap') || path.includes('maxSpread') || path.includes('propTopPlayers') || path.includes('maxEdge') || path.includes('underEdge') || path.includes('underFirstMin') ? 'no limit' : 'none'
   if (path === 'market.propTopPlayers') return `top ${v} in the game`
   if (typeof v === 'boolean') return v ? 'yes' : 'no'
@@ -87,7 +96,7 @@ const NEEDS: Record<string, string> = {
 }
 
 // One validation problem in plain words: the setting by its screen name, what
-// is wrong, and why it matters (the owner, 2026-11-21: "need good errors and a
+// is wrong, and why it matters (2026-11-21: "need good errors and a
 // report and not just a bunch of code"). Takes a zod issue's shape.
 export interface IssueLike { code: string; path: PropertyKey[]; message: string; minimum?: number | bigint; maximum?: number | bigint; origin?: string; expected?: string }
 export function plainIssue(i: IssueLike): string {

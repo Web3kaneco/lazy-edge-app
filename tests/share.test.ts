@@ -43,7 +43,7 @@ describe('share codes', () => {
   })
 
   it('refuse anything that is not a valid bot', () => {
-    expect(() => readShareCode('hello', 'x')).toThrow(/not a Lazy Edge bot code/)
+    expect(() => readShareCode('hello', 'x')).toThrow(/not a LazyEdge bot code/)
     expect(() => readShareCode('LEBOT1:@@@', 'x')).toThrow(/damaged/)
     const bad = shareCode({ ...live, entry: { ...live.entry, minEdgePp: 999 } })
     expect(() => readShareCode(bad, 'x')).toThrow(/does not recognise/)

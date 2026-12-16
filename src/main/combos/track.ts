@@ -51,7 +51,7 @@ export class ComboTrack {
       const group: ShownGroup = mode === 'all' ? 'filtered' : p.recommended ? 'recommended' : 'listed'
       const row: ShownCombo = {
         id: p.id, day, at: now, sport: p.sport, group, chance: p.chance, estimateC: p.estimateC,
-        title: p.legs.map(legTitle).join(' + '), legs: legsOf(p)
+        title: p.legs.map(legTitle).join(' + '), legs: legsOf(p), ...(p.system ? { system: p.system } : {})
       }
       lines.push(JSON.stringify(row))
     }
@@ -67,7 +67,7 @@ export class ComboTrack {
     const now = Date.now()
     const row: PickedCombo = {
       id: p.id, day: tradingDay(now), at: now, sport: p.sport, action, chance: p.chance, estimateC: p.estimateC,
-      ...(priceC !== undefined ? { priceC } : {}), title: p.legs.map(legTitle).join(' + '), legs: legsOf(p)
+      ...(priceC !== undefined ? { priceC } : {}), title: p.legs.map(legTitle).join(' + '), legs: legsOf(p), ...(p.system ? { system: p.system } : {})
     }
     try { appendFileSync(picksFile(), `${JSON.stringify(row)}\n`) } catch { /* a lost line only drops it from the card */ }
   }

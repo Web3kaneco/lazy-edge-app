@@ -1,5 +1,5 @@
-// Novig as a venue bots trade on (internal/novig-plan.md, phase 3, built for
-// the night of 2 December 2026 at the owner's call). What it does and does not do:
+// Novig as a venue bots trade on (built for
+// the night of 2 December 2026). What it does and does not do:
 //
 //  - A contract is a Novig outcome id, the side we buy, taken from the API's
 //    /v1/nba/novig/props row at the same game, player, stat and line as the
@@ -17,6 +17,7 @@
 //    play is only what sits in that subaccount.
 import { createHash } from 'node:crypto'
 import type { ContractSide } from '@shared/signal'
+import { isNovigLocationError, NOVIG_PAUSE_MS } from '@shared/venues'
 import type { VenuePosition } from '@shared/opentrades'
 import { HttpError, requestJson } from '../data/http'
 import type { TradeDecision, VenueState } from '../rules/gates'
@@ -99,8 +100,19 @@ export class NovigVenue implements Venue {
   private loadedAt = new Map<string, number>() // league:type -> when read
   private loading = new Map<string, Promise<void>>() // league:type -> the read in flight
   private balance: { usd: number | null; equity: number | null; at: number } | null = null
+  // Live orders skip Novig until then, after it refused one for the device's
+  // location. Kept in memory: a restart lets one order through to find out.
+  private pause: { until: number; why: string } | null = null
 
   constructor(private readonly client: NovigClient) {}
+
+  paused(now = Date.now()): { until: number; why: string } | null {
+    return this.pause && now < this.pause.until ? this.pause : null
+  }
+
+  resume(): void {
+    this.pause = null
+  }
 
   configured(): boolean {
     return Boolean(vault.get('novig.tradingKeyId') && vault.get('novig.tradingKeyPem'))
@@ -204,7 +216,9 @@ export class NovigVenue implements Venue {
       if (err instanceof HttpError && err.status >= 400 && err.status < 500) {
         const code = /"code"\s*:\s*"([A-Z_]+)"/.exec(err.body)?.[1] ?? String(err.status)
         if (code === 'INSUFFICIENT_BALANCE') this.balance = null
-        return reject(`${code}: ${novigProblem(err, novigEnvironment())}`)
+        const error = `${code}: ${novigProblem(err, novigEnvironment())}`
+        if (isNovigLocationError(code) || err.status === 451) this.pause = { until: Date.now() + NOVIG_PAUSE_MS, why: error.replace(/\{.*\}/, '').trim() }
+        return reject(error)
       }
       // A timeout or a server error may have landed: look for it by its
       // clientId before saying it failed.

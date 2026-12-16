@@ -6,9 +6,11 @@
 // rung for the same player at exactly the API's line, since our chance was
 // worked out for that line and no other. No rung at that line, no trade.
 import { initialKey, kalshiGameCode, nameKey, type KalshiRung } from '@shared/nflcombos'
+import { evenRung, evenSignal, freshTick, isNearEven, ladderPrefix, type LadderRung } from '@shared/proprungs'
+import { kalshiMarketAsk } from './arbScan'
 import type { Normalized } from './normalize'
 
-export const NBA_PROP_SERIES = { pts: 'KXNBAPTS', reb: 'KXNBAREB', ast: 'KXNBAAST' } as const
+export const NBA_PROP_SERIES = { pts: 'KXNBAPTS', reb: 'KXNBAREB', ast: 'KXNBAAST', '3pm': 'KXNBA3PT' } as const
 
 const sameLine = (a: number, b: number): boolean => Math.abs(a - b) < 0.01
 const needsMatch = (s: Normalized['signals'][number]): boolean =>
@@ -68,4 +70,54 @@ export function mapNbaProps(n: Normalized, codes: Map<string, string>, rungs: Ma
   }
   n.signals = keep
   return matched
+}
+
+// Near even rungs (2026-12-05, shared/proprungs.ts). The in game props whose
+// side the feed prices outside 38 to 62c, each with its Kalshi contract and a
+// projected final to estimate from.
+const offEven = (s: Normalized['signals'][number]): boolean =>
+  s.sport === 'NBA' && s.lane === 'PROP' && s.phase === 'live' && s.prop?.estFrom == null && (s.prop?.mean != null || Boolean(s.prop?.rungs?.length)) &&
+  s.quotes.some((q) => q.venue === 'kalshi' && /^KXNBA(PTS|REB|AST)-/.test(q.contract)) && !isNearEven(s.marketP)
+const kalshiOf = (s: Normalized['signals'][number]): string => s.quotes.find((q) => q.venue === 'kalshi')!.contract
+
+// The Kalshi events (KXNBAPTS-99JAN27GSWPOR) whose ladders those props need.
+export function evenEvents(n: Normalized): string[] {
+  return [...new Set(n.signals.filter(offEven).map((s) => kalshiOf(s).split('-').slice(0, 2).join('-')))]
+}
+
+// One player's ladder from an event's markets: open rungs with both asks.
+export function playerLadder(markets: readonly unknown[], prefix: string): LadderRung[] {
+  const out: LadderRung[] = []
+  for (const m of markets as any[]) {
+    const ticker = String(m?.ticker ?? '')
+    const floor = Number(m?.floor_strike)
+    if (!ticker.startsWith(prefix) || !Number.isFinite(floor)) continue
+    if (m?.status && !['active', 'open'].includes(String(m.status))) continue
+    out.push({ ticker, floor, yesAsk: kalshiMarketAsk(m, 'yes').ask, noAsk: kalshiMarketAsk(m, 'no').ask })
+  }
+  return out
+}
+
+// Adds a play on the near even rung beside each off even prop that has one.
+// The feed's play stays: bots on the feed's line still see it, and bots on
+// near even refuse it by its price (rules/gates.ts). Returns how many were
+// added, and the reasons the rest had none.
+export function addEvenRungs(n: Normalized, ladders: Map<string, readonly unknown[]>): { added: number; why: Record<string, number> } {
+  let added = 0
+  const why: Record<string, number> = {}
+  const note = (w: string): void => { const k = w.replace(/[\d.]+/g, '#'); why[k] = (why[k] ?? 0) + 1 }
+  for (const s of n.signals.filter(offEven)) {
+    const contract = kalshiOf(s)
+    const markets = ladders.get(contract.split('-').slice(0, 2).join('-'))
+    if (!markets) { note('ladder not read'); continue }
+    if (s.ourP === null) { note('no chance from the feed'); continue }
+    const tick = freshTick(s.prop, s.receivedAt)
+    if (!tick.ok) { note(tick.why); continue }
+    const pOver = s.prop!.over ? s.ourP : 1 - s.ourP
+    const r = evenRung({ line: s.prop!.line, pOver, mean: s.prop!.mean ?? null, soFar: s.prop!.soFar, exact: s.prop!.rungs ?? null }, playerLadder(markets, ladderPrefix(contract)))
+    if (!r.ok) { note(r.why); continue }
+    n.signals.push(evenSignal(s, r.pick, pOver))
+    added++
+  }
+  return { added, why }
 }
