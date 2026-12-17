@@ -137,6 +137,17 @@ export function honestChance(s: Signal, calib: Map<string, Calibration>, priceC:
 
 // The signal the gates read: our chance replaced by the honest one, the raw
 // one kept, and the edge worked out again on the honest chance.
+// A bot set to read the API's own number (entry.number 'api', 2026-12-17)
+// puts back the chance the honest check lowered, and its edge with it. On
+// 12-15 and 12-16 the API's in game prop chances matched the hit rate (68.7%
+// said, 68.3% won) while the honest chance sat 11 points under; on NBA
+// moneylines since 21 Nov the honest cut took 73% favorites to 60%.
+export function onApiNumber(s: Signal): Signal {
+  if (s.rawP == null || s.ourP === null || s.rawP <= s.ourP) return s
+  const up = (s.rawP - s.ourP) * 100
+  return { ...s, ourP: s.rawP, edgePp: s.edgePp === null ? null : s.edgePp + up }
+}
+
 export function withHonest(s: Signal, calib: Map<string, Calibration>): Signal {
   const priceC = s.quotes.find((q) => q.ask !== null)?.ask
   const h = honestChance(s, calib, priceC == null ? null : priceC * 100)

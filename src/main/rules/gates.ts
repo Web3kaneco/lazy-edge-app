@@ -7,7 +7,7 @@ import { tradingDay } from '@shared/day'
 import { NEVER_TRADE_LABELS, type AccountSettings, type BotSettings, type Quarter, type VenueId } from '@shared/schema'
 import { isOurPick, isTeamPlay, minutesIntoQuarter, quarterOf, teamWinP, type ContractSide, type Signal, type VenueQuote } from '@shared/signal'
 import { botVenues, type RealVenue } from '@shared/venues'
-import { freshNumbers, isNearEven, ladderPrefix } from '@shared/proprungs'
+import { assistRoom, freshNumbers, isNearEven, ladderPrefix } from '@shared/proprungs'
 import { breakevenProb, evCents, kalshiFee } from './fees'
 import { resolveSide } from './side'
 import { opposedBy, type Position } from './stance'
@@ -193,6 +193,13 @@ export function preGates(signal: Signal, bot: BotSettings, account: AccountSetti
     const into = minutesIntoQuarter(signal)
     if (into === null) return skip('under_late', 'how far into the quarter is not known')
     if (into > early) return skip('under_late', `${into.toFixed(1)} minutes into the quarter, unders only in the first ${early}`)
+  }
+  // In game assist unders with 2 or 3 of room left lose (2026-12-17).
+  const roomOff = bot.entry.astUnderRoomOff
+  if (roomOff && signal.lane === 'PROP' && signal.phase === 'live' && signal.prop && propSideOf(signal) === 'AST under') {
+    const room = assistRoom(signal.prop)
+    if (room === null) return skip('ast_under_room', 'his assists so far are not known')
+    if (room >= roomOff[0] && room <= roomOff[1]) return skip('ast_under_room', `${room} more assists and the under still wins; skipped at ${roomOff[0]} to ${roomOff[1]}`)
   }
   if (bot.entry.requireTrigger && !signal.trigger) return skip('no_trigger')
 

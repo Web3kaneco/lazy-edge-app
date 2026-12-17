@@ -141,6 +141,7 @@ export const api = {
   notices: () => c<NoticesState>('notices:get'),
   dismissNotice: (id: string) => c<void>('notices:dismiss', id),
   checkNotices: () => c<NoticesState>('notices:check'),
+  installUpdate: () => c<void>('update:install'),
   reportDay: (day: string) => c<{ tickets: Ticket[]; skips: Record<string, Record<string, number>> }>('report:day', day),
   desk: () => c<DeskState>('desk:get'),
   deskAsk: () => c<DeskState>('desk:ask'),

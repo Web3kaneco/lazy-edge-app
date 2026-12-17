@@ -180,6 +180,13 @@ export function evenRung(anchor: { line: number; pOver: number; mean: number | n
 
 // The play on the picked rung, made from the feed's play. Kalshi only: no
 // other venue lists these rungs.
+// How many more a player can get and an under on this line still wins: the
+// line rounded up, less what he has, less one. Null when his count is unknown.
+export function assistRoom(prop: { line: number; soFar: number | null }): number | null {
+  if (prop.soFar == null || !Number.isFinite(prop.line)) return null
+  return Math.ceil(prop.line) - prop.soFar - 1
+}
+
 export function evenSignal(s: Signal, pick: EvenPick, pOver: number): Signal {
   const over = pick.side === 'yes'
   const stat = s.prop?.stat === 'reb' ? 'rebounds' : s.prop?.stat === 'ast' ? 'assists' : s.prop?.stat === '3pm' ? 'threes' : 'points'

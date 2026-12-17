@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { pickBaseMargin, readTestMargins, summarizeByMargin, booksMoved, checkQuote, comboKind, summarizeFills, systemChanceC, type MakerQuote, linkSkip, summarizeChecks, MAKER_DEFAULTS, makerFeeC, makerLink, makerQuote, makerRisk, marginFor, pairKey, quoteSkip, readMakerSettings } from '../src/shared/maker'
 
-const A = { contract: 'KXNFLPASSYDS-99JAN01AAABBB-AQB1-250', side: 'no' as const }
-const B = { contract: 'KXNFLRECYDS-99JAN01AAABBB-AWR1-100', side: 'no' as const }
-const C = { contract: 'KXNBAPTS-99JAN02CCCDDD-CGUY1-20', side: 'yes' as const }
+const A = { contract: 'KXNFLSPREAD-99JAN01AAABBB-AAA3', side: 'no' as const }
+const B = { contract: 'KXNFLTOTAL-99JAN01AAABBB-45', side: 'no' as const }
+const C = { contract: 'KXNBAGAME-99JAN02CCCDDD-CCC', side: 'yes' as const }
 
 describe('the combo maker', () => {
   it('answers different game combos at lift 1 and same game pairs only where the feed measured the link', () => {
@@ -19,10 +19,23 @@ describe('the combo maker', () => {
     expect(makerLink([A, C], 0, links, { ...MAKER_DEFAULTS, differentGames: false })).toHaveProperty('skip')
   })
 
+  it('turns down any combo with a player prop leg, and any request where our own chance and Kalshi disagree (2026-12-17)', () => {
+    const prop = { contract: 'KXNBAREB-99JAN02CCCDDD-CGUY1-8', side: 'yes' as const }
+    expect(makerLink([A, prop], 0, new Map(), MAKER_DEFAULTS)).toEqual({ skip: 'a leg is a player prop' })
+    expect(linkSkip('a leg is a player prop')).toBe('player_prop')
+    const books = [{ mid: 0.6, spreadC: 2 }, { mid: 0.5, spreadC: 2 }]
+    // Fair 30c: ours at 31.9c is quoted, at 32c it is turned down, either way.
+    expect(makerQuote(books, 1, 0.5, 31.9)).not.toHaveProperty('skip')
+    const off = makerQuote(books, 1, 0.5, 32) as { skip: string }
+    expect(off.skip).toMatch(/own chance/)
+    expect(quoteSkip(off.skip)).toBe('ours_disagrees')
+    expect(makerQuote(books, 1, 0.5, 28)).toHaveProperty('skip')
+  })
+
   it('quotes only three legs and up when the fewest legs is 3 (2026-12-10)', () => {
     const links = new Map([[pairKey([A, B]), 1.3]])
     const three = { ...MAKER_DEFAULTS, minLegs: 3 }
-    const D = { contract: 'KXNBAPTS-99JAN03EEEFFF-EGUY1-20', side: 'yes' as const }
+    const D = { contract: 'KXNBATOTAL-99JAN03EEEFFF-220', side: 'yes' as const }
     expect(makerLink([A, C], 0, links, three)).toEqual({ skip: '2 legs, under the 3 leg minimum' })
     expect(makerLink([A, B], 0, links, three)).toHaveProperty('skip')
     expect(makerLink([A, C, D], 0, links, three)).toEqual({ lift: 1, kind: 'different_games' })
@@ -90,11 +103,12 @@ describe('the combo maker', () => {
     const sys = systemChanceC(books, [0.7, null], 1)!
     expect(sys).toEqual({ systemC: 35, checked: 1 })
     const plain = makerQuote(books, 1, 0.5) as MakerQuote
-    const ours = makerQuote(books, 1, 0.5, sys.systemC) as MakerQuote
+    // Within the 2c the two may differ by: fair 30c, ours 31.5c.
+    const ours = makerQuote(books, 1, 0.5, 31.5) as MakerQuote
     // Lazy Edge thinks YES likelier than Kalshi: holding NO is worth less, so the NO bid drops; YES stays.
     expect(ours.noBidC).toBeLessThan(plain.noBidC)
     expect(ours.yesBidC).toBe(plain.yesBidC)
-    const lower = makerQuote(books, 1, 0.5, 25) as MakerQuote
+    const lower = makerQuote(books, 1, 0.5, 28.5) as MakerQuote
     expect(lower.yesBidC).toBeLessThan(plain.yesBidC)
     expect(lower.noBidC).toBe(plain.noBidC)
     expect(comboKind([{ contract: 'KXNBAPTSPROT-99JAN08BOSATL-X' }, { contract: 'KXNBASPREAD-99JAN08SASMEM-SAS9' }])).toBe('player prop + spread')
@@ -107,14 +121,18 @@ describe('the combo maker', () => {
   })
 
   it('quotes big parlays only on separate games, at a share of fair, when switched on', () => {
-    const leg = (i: number) => ({ contract: `KXNBAPTS-99JAN0${i}AAA${'BCDEFGHIJ'[i]}BB-X-10`, side: 'no' as const })
+    const leg = (i: number) => ({ contract: `KXNBAGAME-99JAN0${i}AAA${'BCDEFGHIJ'[i]}BB-AAA`, side: 'no' as const })
     const six = [1, 2, 3, 4, 5, 6].map(leg)
-    expect(makerLink(six, 0, new Map(), MAKER_DEFAULTS)).toEqual({ skip: '6 legs' })
+    const seven = [...six, leg(7)]
+    expect(makerLink(seven, 0, new Map(), MAKER_DEFAULTS)).toEqual({ skip: '7 legs' })
     const on = { ...MAKER_DEFAULTS, bigParlays: true }
-    expect(makerLink(six, 0, new Map(), on)).toEqual({ lift: 1, kind: 'big_parlay' })
-    expect(makerLink([...six.slice(0, 5), { ...six[0]!, contract: six[0]!.contract.replace('-10', '-15') }], 0, new Map(), on)).toEqual({ skip: 'a big parlay with legs sharing a game' })
+    // Five and six legs lost the makers about 10c (2026-12-17): big parlays start at 7.
+    expect(makerLink(six, 0, new Map(), on)).toEqual({ skip: '6 legs' })
+    expect(makerLink(seven, 0, new Map(), on)).toEqual({ lift: 1, kind: 'big_parlay' })
+    expect(makerLink([...six, { ...six[0]!, contract: six[0]!.contract.replace('-AAA', '-BBB') }], 0, new Map(), on)).toEqual({ skip: 'a big parlay with legs sharing a game' })
     expect(linkSkip('a big parlay with legs sharing a game')).toBe('big_shared_game')
-    expect(makerLink([...six, leg(7), leg(8), leg(9), { contract: 'KXNBAPTS-99JAN09AAAZZBB-X-10', side: 'no' }], 0, new Map(), on)).toEqual({ skip: '10 legs' })
+    expect(makerLink([...six, leg(7), leg(8), leg(9), { contract: 'KXNBAGAME-99JAN09AAAZZBB-AAA', side: 'no' }], 0, new Map(), on)).toEqual({ skip: '10 legs' })
+    expect(readMakerSettings({ bigMaxLegs: 5 }).bigMaxLegs).toBe(7)
     // Six legs at 60c: fair 4.67c, 25% of fair under it.
     const q = makerQuote(six.map(() => ({ mid: 0.6, spreadC: 2 })), 1, 0.2, null, 25) as MakerQuote
     expect(q.fairC).toBeCloseTo(4.67, 2)

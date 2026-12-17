@@ -35,7 +35,8 @@ export interface MakerSettings {
   minLegs: number
   differentGames: boolean
   sameGamePairs: boolean
-  // Big parlays (2026-12-09: "make better odds for us"): 5 legs up
+  // Big parlays (2026-12-09: "make better odds for us"): 7 legs up
+  // (BIG_MIN_LEGS, from 2026-12-17; 5 before)
   // to bigMaxLegs, every leg on a different game so the legs multiply, bid
   // bigMarginPct percent of fair under it (or the margin, whichever is more).
   // Graded Kalshi parlays of 7 to 9 legs hit only about half as often as
@@ -52,6 +53,21 @@ export const MAKER_DEFAULTS: MakerSettings = { marginC: 3, extraPerLegC: 0, test
 export const MAKER_MAX_SPREAD_C = 6
 export const MAKER_MAX_MOVE_C = 2
 
+// Three rules from grading 2,337 combo trades across the whole field, one
+// count per unique combo (2026-12-17, John: "get our profitable ones and leave
+// the rest"):
+// - Player props are never quoted. Takers beat the makers by about 11c a
+//   contract on combos holding a prop (135 combos), worst on points, threes,
+//   PRA and unders; winner only combos traded about at fair. Rebounds alone
+//   leaned the makers' way on too few combos to trust.
+// - A request where Lazy Edge's own chance and Kalshi's fair are this far
+//   apart is not quoted: when ours said the taker had a deal, makers lost 17c.
+// - Big parlays start at 7 legs: 5 and 6 leg parlays lost the makers about
+//   10c; 7 to 9 legs came out about even (7 and 9 ahead, 8 behind), and the
+//   earlier grading of Kalshi's 7 to 9 leg parlays had buyers overpaying.
+export const MAKER_MAX_DISAGREE_C = 2
+export const BIG_MIN_LEGS = 7
+
 export interface RfqLeg { contract: string; side: 'yes' | 'no' }
 export interface MakerBook { mid: number; spreadC: number }
 
@@ -66,10 +82,11 @@ export const pairKey = (legs: RfqLeg[]): string => legs.map((l) => `${l.contract
 // Whether to answer a request, and the link to price it with.
 export function makerLink(legs: RfqLeg[], allowedMisses: number, links: Map<string, number>, s: MakerSettings): { lift: number; kind: 'different_games' | 'same_game' | 'big_parlay' } | { skip: string } {
   if (allowedMisses > 0) return { skip: 'it lets a leg miss' }
-  const big = legs.length > 4 && s.bigParlays && legs.length <= s.bigMaxLegs
+  const big = legs.length >= BIG_MIN_LEGS && s.bigParlays && legs.length <= s.bigMaxLegs
   if (legs.length < 2 || (legs.length > 4 && !big)) return { skip: `${legs.length} legs` }
   if (legs.length < s.minLegs) return { skip: `${legs.length} legs, under the ${s.minLegs} leg minimum` }
   if (!legs.every((l) => isSportsLeg(l.contract))) return { skip: "a leg is not one NFL or NBA game's market" }
+  if (!legs.every((l) => legKind(l.contract) !== 'player prop')) return { skip: 'a leg is a player prop' }
   const games = new Set(legs.map((l) => gameOf(l.contract)))
   // A big parlay is priced only where its legs multiply: legs sharing a game
   // move together (a slow game sinks every over and lifts every under), and
@@ -119,6 +136,7 @@ export function systemChanceC(books: MakerBook[], chances: (number | null)[], li
 export function makerQuote(books: MakerBook[], lift: number, marginC: number, systemC: number | null = null, bigPct: number | null = null): MakerQuote | { skip: string } {
   if (books.some((b) => b.spreadC > MAKER_MAX_SPREAD_C)) return { skip: `a leg's book is over ${MAKER_MAX_SPREAD_C}c wide` }
   const fairC = Math.round(comboChance(books.map((b) => b.mid), lift) * 10000) / 100
+  if (systemC !== null && Math.abs(systemC - fairC) >= MAKER_MAX_DISAGREE_C) return { skip: `our own chance ${systemC.toFixed(1)}c is ${Math.abs(systemC - fairC).toFixed(1)}c from Kalshi's fair ${fairC.toFixed(1)}c` }
   const feeC = makerFeeC(fairC)
   const yesWorthC = systemC === null ? fairC : Math.min(fairC, systemC)
   const noWorthC = 100 - (systemC === null ? fairC : Math.max(fairC, systemC))
@@ -174,7 +192,7 @@ export function readMakerSettings(v: unknown): MakerSettings {
     differentGames: x.differentGames === undefined ? MAKER_DEFAULTS.differentGames : Boolean(x.differentGames),
     sameGamePairs: x.sameGamePairs === undefined ? MAKER_DEFAULTS.sameGamePairs : Boolean(x.sameGamePairs),
     bigParlays: x.bigParlays === undefined ? MAKER_DEFAULTS.bigParlays : Boolean(x.bigParlays),
-    bigMaxLegs: Math.round(n('bigMaxLegs', 5, 12)), bigMarginPct: n('bigMarginPct', 5, 200)
+    bigMaxLegs: Math.round(n('bigMaxLegs', BIG_MIN_LEGS, 12)), bigMarginPct: n('bigMarginPct', 5, 200)
   }
 }
 
@@ -198,9 +216,12 @@ export const makerFeeC = (priceC: number): number => {
 export type MakerSkip =
   | 'not_sports' | 'leg_count' | 'big_shared_game' | 'leg_may_miss' | 'too_old' | 'six_out' | 'same_game_unmeasured' | 'same_game_3plus' | 'type_off'
   | 'no_book' | 'wide_book' | 'long_shot' | 'too_likely' | 'no_size' | 'fill_cap' | 'open_cap' | 'account' | 'game_cap' | 'own_bet'
+  | 'player_prop' | 'ours_disagrees'
 export const MAKER_SKIP_WORDS: Record<MakerSkip, string> = {
   not_sports: 'a leg is not on one NFL or NBA game (other sports, crypto, season long markets)',
-  leg_count: 'one leg, or five legs or more',
+  player_prop: 'a leg is a player prop (takers beat makers there)',
+  ours_disagrees: `our own chance was ${MAKER_MAX_DISAGREE_C}c or more from Kalshi's fair`,
+  leg_count: `one leg, five or six legs, or more than the big parlay limit`,
   leg_may_miss: 'the request lets a leg miss',
   too_old: 'over 15 seconds old by the time we read it',
   six_out: 'six of our quotes were already out',
@@ -220,9 +241,9 @@ export const MAKER_SKIP_WORDS: Record<MakerSkip, string> = {
   own_bet: 'would bet against a winner, spread or total we already hold'
 }
 export const linkSkip = (skip: string): MakerSkip =>
-  /miss/.test(skip) ? 'leg_may_miss' : /big parlay/.test(skip) ? 'big_shared_game' : /more than two/.test(skip) ? 'same_game_3plus' : /legs$/.test(skip) ? 'leg_count'
+  /player prop/.test(skip) ? 'player_prop' : /miss/.test(skip) ? 'leg_may_miss' : /big parlay/.test(skip) ? 'big_shared_game' : /more than two/.test(skip) ? 'same_game_3plus' : /legs$/.test(skip) ? 'leg_count'
     : /not one NFL/.test(skip) ? 'not_sports' : /not measured/.test(skip) ? 'same_game_unmeasured' : 'type_off'
-export const quoteSkip = (skip: string): MakerSkip => /wide/.test(skip) ? 'wide_book' : /long a shot/.test(skip) ? 'long_shot' : 'too_likely'
+export const quoteSkip = (skip: string): MakerSkip => /own chance/.test(skip) ? 'ours_disagrees' : /wide/.test(skip) ? 'wide_book' : /long a shot/.test(skip) ? 'long_shot' : 'too_likely'
 
 // A request older than this is not quoted: Kalshi keeps requests open for
 // hours, and a trader in Kalshi's app takes a quote within seconds or leaves.

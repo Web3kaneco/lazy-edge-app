@@ -319,9 +319,10 @@ export class ComboMaker {
     const s = this.settings()
     const title = r.legs.map((l) => `${l.side === 'no' ? 'NO ' : ''}${l.contract}`).join(' + ') || r.market
     const link = makerLink(r.legs, r.allowedMisses, this.links, s)
-    // Requests it could never quote (not a combo, five legs or more, a leg
-    // off one NFL or NBA game) are counted without a line in the log.
-    if ('skip' in link) { const why = linkSkip(link.skip); return why === 'not_sports' || why === 'leg_count' ? this.skip(why) : this.skip(why, title, link.skip) }
+    // Requests it could never quote (not a combo, the wrong number of legs, a
+    // leg off one NFL or NBA game, a player prop) are counted without a line
+    // in the log.
+    if ('skip' in link) { const why = linkSkip(link.skip); return why === 'not_sports' || why === 'leg_count' || why === 'player_prop' ? this.skip(why) : this.skip(why, title, link.skip) }
     // Never against ourselves, either side: whoever takes the quote picks the
     // side we end up holding.
     const own = this.ownBet(r.legs, 'no') ?? this.ownBet(r.legs, 'yes')

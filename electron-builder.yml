@@ -23,8 +23,8 @@ nsis:
   # and the second would overwrite the first.
   artifactName: Lazy-Edge-Setup-${version}-${arch}.${ext}
 # Unsigned for now (decision 15). Installed apps check the public repository's
-# GitHub releases for updates; they tell the user a new version exists and the
-# user installs it themselves until the build is signed.
+# GitHub releases for updates, download a new one in the background and install
+# it when the app closes. latest.yml must be uploaded with every release.
 publish:
   provider: github
   owner: Web3kaneco

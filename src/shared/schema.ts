@@ -208,6 +208,21 @@ export const BotSettings = z.object({
     // minutes in they hit 59% against our 81% and lost $22.49 over 27. A
     // clock that cannot say how far in refuses the under. Null is no limit.
     underFirstMin: z.number().min(1).max(15).nullable().default(null),
+    // In game assist unders skipped while the player's room left is inside
+    // this band (2026-12-17). Room is how many more he can get and the under
+    // still wins: the line rounded up, less what he has, less one. Across c2
+    // props from 24 November, room 2 lost 14.7c a contract over 52 and room 3
+    // lost 10.4c over 62, the same in live, paper and passed over plays; room
+    // 0 to 1 and 4 or more were about even. On the live bot skipping them took
+    // assist unders from -$34.23 over 54 to -$1.28 over 35. A count that
+    // cannot be read refuses the under. Null is off.
+    // Which chance every check of this bot reads (2026-12-17: "lean on the
+    // API's numbers"). 'honest' is the API's chance after the honest check
+    // (shared/honest.ts) lowered it; 'api' is the API's own. On 12-15 and
+    // 12-16 the API's in game prop chances matched the hit rate while the
+    // honest ones sat 11 points under.
+    number: z.enum(['honest', 'api']).default('honest'),
+    astUnderRoomOff: z.tuple([z.number().int().min(0).max(20), z.number().int().min(0).max(20)]).nullable().default(null),
     // 'join' (2026-12-12: "see if we can get in limit orders ... at a
     // lower price"): when the ask passes, bid joinC cents under it first and
     // wait up to bidRestS seconds (a pregame bid never waits past the start);

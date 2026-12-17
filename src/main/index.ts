@@ -893,43 +893,62 @@ app.whenReady().then(async () => {
   createWindow()
   notices.start((s) => send('notices', s))
 
-  // Unsigned builds still check; installs pick updates up properly once the
-  // build is signed (decision 15).
+  // Updates roll out on their own (decision 15, revised 2026-12-16). The
+  // installed app downloads a new release in the background and installs it
+  // the next time it closes; the banner also offers Restart to update. It never
+  // restarts by itself, so bots are never cut off mid game. The portable file
+  // cannot replace itself, so it is told where to download instead.
   if (app.isPackaged) {
     try {
-      // Unsigned builds never download or install an update on their own.
-      // The user is told one exists and installs it themselves, until the
-      // build is signed and the publisher can be verified.
       const { autoUpdater } = await import('electron-updater')
-      autoUpdater.autoDownload = false
-      autoUpdater.autoInstallOnAppQuit = false
-      // Asked once per version a session; the banner and a Windows
-      // notification keep saying it after that.
-      const asked = new Set<string>()
-      autoUpdater.on('update-available', async (info) => {
-        notices.updateAvailable(info.version)
-        if (asked.has(info.version)) return
-        asked.add(info.version)
-        const { response } = await dialog.showMessageBox(win!, {
-          type: 'info', title: 'LazyEdge', buttons: ['Download', 'Later'], defaultId: 0, cancelId: 1, noLink: true,
-          message: `Version ${info.version} is available.`,
-          detail: `You have ${app.getVersion()}. Download opens the release page in your browser; run the new file and your bots, ledger and keys carry over. This version keeps working until you do.`
+      const portable = Boolean(process.env.PORTABLE_EXECUTABLE_DIR)
+      autoUpdater.autoDownload = !portable
+      autoUpdater.autoInstallOnAppQuit = !portable
+      if (portable) {
+        // Asked once per version a session; the banner and a Windows
+        // notification keep saying it after that.
+        const asked = new Set<string>()
+        autoUpdater.on('update-available', async (info) => {
+          notices.updateNeedsDownload(info.version)
+          if (asked.has(info.version)) return
+          asked.add(info.version)
+          const { response } = await dialog.showMessageBox(win!, {
+            type: 'info', title: 'LazyEdge', buttons: ['Download', 'Later'], defaultId: 0, cancelId: 1, noLink: true,
+            message: `Version ${info.version} is available.`,
+            detail: `You have ${app.getVersion()}. This is the portable file, which cannot update itself. Download opens the release page; pick the Setup file once and later versions install on their own. Your bots, ledger and keys carry over.`
+          })
+          if (response === 0) void shell.openExternal(`${RELEASES_URL}/tag/v${encodeURIComponent(info.version)}`)
         })
-        if (response === 0) void shell.openExternal(`${RELEASES_URL}/tag/v${encodeURIComponent(info.version)}`)
-      })
+      } else {
+        autoUpdater.on('update-available', (info) => notices.updateAvailable(info.version))
+        autoUpdater.on('update-downloaded', (info) => notices.updateReady(info.version))
+      }
       autoUpdater.on('error', () => { /* offline or no release yet; checked again later */ })
+      // Restart to update: stop trading the same way closing does, then hand
+      // over to the installer, which reopens the app when it is done.
+      handle('update:install', async () => {
+        if (portable) return
+        await shutdown()
+        autoUpdater.quitAndInstall(true, true)
+      })
       void autoUpdater.checkForUpdates().catch(() => {})
       setInterval(() => void autoUpdater.checkForUpdates().catch(() => {}), 6 * 3_600_000)
     } catch { /* no update channel reachable */ }
   }
 })
 
-// Closing the window stops trading (decision 14).
-app.on('window-all-closed', () => {
+// Everything closing the app stops, in one place, so Restart to update stops
+// it the same way.
+function shutdown(): Promise<unknown> {
   supervisor?.stop()
   requestLog?.stop()
   lineTracker?.stop()
   // Quotes left on Kalshi could be taken with nobody here to confirm them.
   const done = maker ? maker.stop('the app closed').catch(() => undefined) : Promise.resolve()
-  void Promise.race([done, new Promise((r) => setTimeout(r, 4000))]).then(() => app.quit())
+  return Promise.race([done, new Promise((r) => setTimeout(r, 4000))])
+}
+
+// Closing the window stops trading (decision 14).
+app.on('window-all-closed', () => {
+  void shutdown().then(() => app.quit())
 })

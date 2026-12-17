@@ -34,7 +34,9 @@ export const NoticesFile = z.object({
 export interface NoticesState {
   notices: Notice[]
   // A newer release found by the update check, or required by upgradeBelow.
-  update: { version: string | null; required: boolean; reason: string | null; url: string } | null
+  // ready: the installer finished downloading in the background, so the app
+  // can restart into it (installed copies only; the portable file cannot).
+  update: { version: string | null; required: boolean; reason: string | null; url: string; ready: boolean } | null
   checkedAt: number | null
 }
 

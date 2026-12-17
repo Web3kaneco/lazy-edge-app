@@ -233,6 +233,12 @@ export class KalshiVenue implements Venue {
     return kalshiAsk(res, side)
   }
 
+  // Both sides from one read of the book.
+  async quoteBoth(ticker: string): Promise<{ yes: Quote; no: Quote }> {
+    const res = await requestJson<Record<string, any>>(`${this.host}${PREFIX}/markets/${encodeURIComponent(ticker)}/orderbook`)
+    return { yes: kalshiAsk(res, 'yes'), no: kalshiAsk(res, 'no') }
+  }
+
   // Contracts already bid on our side at this price or better, the line a new
   // bid at this price joins the back of. Null when the book cannot be read.
   async queueAhead(ticker: string, side: ContractSide, priceC: number): Promise<number | null> {

@@ -1,10 +1,11 @@
-import { describe, expect, it } from 'vitest'
+﻿import { describe, expect, it } from 'vitest'
 import { evaluate, propSideOf, type GateContext } from '../src/main/rules/gates'
 import { DEFAULT_ACCOUNT, defaultBot } from '../src/shared/ruleset'
 import { BotSettings } from '../src/shared/schema'
 import { botSentence } from '../src/shared/sentence'
 import { segment, type SettledLike } from '../src/shared/results'
 import type { Signal } from '../src/shared/signal'
+import { onApiNumber } from '../src/shared/honest'
 
 const ctx = (): GateContext => ({ now: 0, venues: { paper: { balanceUsd: 1000, equityUsd: 1000 }, kalshi: { balanceUsd: 200, equityUsd: 200 } }, keyed: ['kalshi'], openMarketKeys: new Set(), gamePositions: [], gameExposureUsd: 0, accountOpenExposureUsd: 0, botDailyPnlUsd: 0, accountDailyPnlUsd: 0, botTradesToday: 0 })
 
@@ -75,6 +76,34 @@ describe('breakeven counts each trade once, fee included', () => {
   })
 })
 
+describe('assist unders skipped at 2 to 3 of room (2026-12-17)', () => {
+  const b = () => { const x = bot(); x.entry.astUnderRoomOff = [2, 3]; return x }
+  // Line 5.5: he needs 6 for the over, so with soFar assists the under has 5 - soFar to spare.
+  const ast = (soFar: number | null, over = false): Signal => { const s = prop('AST', over, 0.76, 70); return { ...s, prop: { ...s.prop!, soFar } } }
+
+  it('is off by default, so every bot loads unchanged', () => {
+    expect(defaultBot('x', 'X').entry.astUnderRoomOff).toBeNull()
+    const old = defaultBot('old', 'Old') as Record<string, any>
+    delete old.entry.astUnderRoomOff
+    expect(BotSettings.parse(old).entry.astUnderRoomOff).toBeNull()
+    expect(evaluate(ast(3), bot(), DEFAULT_ACCOUNT, ctx()).kind).toBe('trade')
+  })
+
+  it('skips room 2 and 3, takes room 1 and 4, and leaves overs and other stats alone', () => {
+    expect(evaluate(ast(3), b(), DEFAULT_ACCOUNT, ctx())).toMatchObject({ kind: 'skip', gate: 'ast_under_room' })
+    expect(evaluate(ast(2), b(), DEFAULT_ACCOUNT, ctx())).toMatchObject({ kind: 'skip', gate: 'ast_under_room' })
+    expect(evaluate(ast(4), b(), DEFAULT_ACCOUNT, ctx()).kind).toBe('trade')
+    expect(evaluate(ast(1), b(), DEFAULT_ACCOUNT, ctx()).kind).toBe('trade')
+    expect(evaluate(ast(3, true), b(), DEFAULT_ACCOUNT, ctx()).kind).toBe('trade')
+    expect(evaluate(prop('REB', false, 0.76, 70), b(), DEFAULT_ACCOUNT, ctx()).kind).toBe('trade')
+  })
+
+  it('refuses when his count is unknown, and the sentence says it', () => {
+    expect(evaluate(ast(null), b(), DEFAULT_ACCOUNT, ctx())).toMatchObject({ kind: 'skip', gate: 'ast_under_room' })
+    expect(botSentence(b())).toContain('no assist unders with 2 to 3 more to spare')
+  })
+})
+
 describe('in game unders only early in a quarter (2026-11-24, built to test)', () => {
   // Q3 with secsInQ seconds left in the quarter: NBA game clock counts the whole game.
   const at = (s: Signal, secsInQ: number): Signal => ({ ...s, clock: { period: 3, secondsRemaining: 720 + secsInQ, overtime: false } })
@@ -100,5 +129,32 @@ describe('in game unders only early in a quarter (2026-11-24, built to test)', (
 
   it('the bot sentence says it', () => {
     expect(botSentence(b())).toContain('in game unders only in the first 3 minutes of a quarter')
+  })
+})
+
+describe("a bot on the API's own chance (2026-12-17)", () => {
+  // The honest check lowered our 76% to 65%: an 11 point cut, as on 12-15 and 12-16.
+  const lowered = (): Signal => ({ ...prop('PTS', true, 0.65, 70), rawP: 0.76, edgePp: -5 })
+
+  it('is the honest chance by default, so every bot loads unchanged', () => {
+    expect(defaultBot('x', 'X').entry.number).toBe('honest')
+    const old = defaultBot('old', 'Old') as Record<string, any>
+    delete old.entry.number
+    expect(BotSettings.parse(old).entry.number).toBe('honest')
+  })
+
+  it('puts back the chance and the edge the honest check took off, and nothing else', () => {
+    const s = onApiNumber(lowered())
+    expect(s.ourP).toBeCloseTo(0.76, 6)
+    expect(s.edgePp).toBeCloseTo(6, 6)
+    const plain = prop('PTS', true, 0.76, 70)
+    expect(onApiNumber(plain)).toBe(plain)
+  })
+
+  it('an honest bot refuses the play, the same bot on the API number takes it', () => {
+    expect(evaluate(lowered(), bot(), DEFAULT_ACCOUNT, ctx()).kind).toBe('skip')
+    const b = bot(); b.entry.number = 'api'
+    expect(evaluate(onApiNumber(lowered()), b, DEFAULT_ACCOUNT, ctx()).kind).toBe('trade')
+    expect(botSentence(b)).toContain("on the API's own chance")
   })
 })

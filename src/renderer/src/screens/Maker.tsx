@@ -4,7 +4,7 @@
 // starts; on only by this switch.
 import { words } from '@shared/gatewords'
 import { useEffect, useState } from 'react'
-import { MAKER_MAX_MOVE_C, MAKER_MAX_SPREAD_C, makerFeeC, marginFor, type MakerSettings, type MakerState } from '@shared/maker'
+import { MAKER_MAX_DISAGREE_C, MAKER_MAX_MOVE_C, MAKER_MAX_SPREAD_C, makerFeeC, marginFor, type MakerSettings, type MakerState } from '@shared/maker'
 import { ago, api } from '../api'
 import { Tip } from '../ui'
 
@@ -146,7 +146,7 @@ export function Maker() {
           Two legs keep {marginFor(edit, 2)}c, three {marginFor(edit, 3)}c, four {marginFor(edit, 4)}c. Kalshi's fee comes off first: on the first fills it charged about {makerFeeC(50).toFixed(2)}c a contract at a 50c price and {makerFeeC(20).toFixed(2)}c at 20c or 80c. So a 50c two leg combo is bid about {(makerFeeC(50) + marginFor(edit, 2)).toFixed(2)}c under fair on each side.
         </p>
         <p className="small muted" style={{ margin: '0 0 10px' }}>
-          LazyEdge's own look: where the engine's board prices a leg (mostly game lines; player props rarely), its chance is used beside Kalshi's. Each side is valued at whichever of the two says it is worth less, so the system only ever makes a quote more careful, never more eager.
+          Only game lines are quoted: winners, spreads and totals. Combos with a player prop leg are turned down, because across 2,337 graded combo trades the takers beat the makers there by about 11c a contract. LazyEdge's own look: where the engine's board prices a leg, its chance is used beside Kalshi's. Each side is valued at whichever of the two says it is worth less, and when the two are {MAKER_MAX_DISAGREE_C}c or more apart the request is turned down, so the system only ever makes a quote more careful, never more eager.
         </p>
         {num('maxFillUsd', 'Most one fill may risk, $', 'A request whose full size could cost more than this is not quoted. A quote covers the whole request.')}
         {num('maxOpenUsd', 'Most all open fills and quotes may risk, $', 'Open maker positions plus every quote still out.')}
@@ -156,7 +156,7 @@ export function Maker() {
         {num('minLegs', 'Fewest legs', 'Combos with fewer legs are not quoted. On 2026-12-09 the maker lost 6 of 7 two leg fills; at 3, same game pairs are never quoted.')}
         <label className="small" style={{ display: 'block', marginBottom: 6 }}><input type="checkbox" checked={edit.differentGames} disabled={s.on} onChange={(e) => setEdit({ ...edit, differentGames: e.target.checked })} /> Quote combos of legs on different games</label>
         <label className="small" style={{ display: 'block', marginBottom: 10 }}><input type="checkbox" checked={edit.sameGamePairs} disabled={s.on} onChange={(e) => setEdit({ ...edit, sameGamePairs: e.target.checked })} /> Quote same game pairs the feed has measured</label>
-        <label className="small" style={{ display: 'block', marginBottom: 6 }}><input type="checkbox" checked={edit.bigParlays} disabled={s.on} onChange={(e) => setEdit({ ...edit, bigParlays: e.target.checked })} /> Quote big parlays: 5 legs and up, every leg on a different game</label>
+        <label className="small" style={{ display: 'block', marginBottom: 6 }}><input type="checkbox" checked={edit.bigParlays} disabled={s.on} onChange={(e) => setEdit({ ...edit, bigParlays: e.target.checked })} /> Quote big parlays: 7 legs and up, every leg on a different game</label>
         {edit.bigParlays && (
           <div style={{ marginLeft: 22 }}>
             {num('bigMaxLegs', 'Most legs', 'Graded Kalshi parlays of 7 to 9 legs hit about half as often as buyers paid for, three nights running; 10 and up swung both ways.')}

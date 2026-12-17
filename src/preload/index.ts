@@ -17,7 +17,7 @@ const CHANNELS = [
   'speed:state', 'speed:live', 'speed:laneOn', 'speed:laneOff', 'speed:save',
   'accuracy:get', 'accuracy:run', 'clipboard:write',
   'play:check', 'report:context', 'report:email', 'report:save',
-  'notices:get', 'notices:dismiss', 'notices:check', 'report:day',
+  'notices:get', 'notices:dismiss', 'notices:check', 'update:install', 'report:day',
   'desk:get', 'desk:ask', 'desk:ai', 'desk:apply', 'desk:dismiss',
   'starters:status', 'starters:use', 'starters:reset', 'starters:keep', 'starters:undo', 'starters:dismiss',
   'ai:save', 'ai:changes', 'ai:undo', 'ai:why', 'trial:start', 'trial:accept', 'trial:drop',

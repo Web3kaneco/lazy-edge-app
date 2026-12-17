@@ -28,6 +28,7 @@ const releaseUrl = (version: string | null): string => version ? `${RELEASES_URL
 let all: Notice[] = []
 let required: { version: string; reason: string | null } | null = null
 let available: string | null = null
+let ready: string | null = null
 let checkedAt: number | null = null
 let timer: NodeJS.Timeout | null = null
 let onChange: (s: NoticesState) => void = () => {}
@@ -45,9 +46,12 @@ function emit(): void { onChange(notices.state()) }
 export const notices = {
   state(): NoticesState {
     const { dismissed } = readSeen()
+    // A downloaded update is the newest there is, so it also answers a
+    // required one when it is at or above the required version.
+    const isReady = Boolean(ready && ready === available)
     const update = required
-      ? { version: required.version, required: true, reason: required.reason, url: releaseUrl(available) }
-      : available ? { version: available, required: false, reason: null, url: releaseUrl(available) } : null
+      ? { version: required.version, required: true, reason: required.reason, url: releaseUrl(available), ready: isReady }
+      : available ? { version: available, required: false, reason: null, url: releaseUrl(available), ready: isReady } : null
     return { notices: all.filter((n) => !dismissed.includes(n.id)), update, checkedAt }
   },
 
@@ -77,7 +81,21 @@ export const notices = {
   updateAvailable(version: string): void {
     if (available === version) return
     available = version
+    emit()
+  },
+
+  // The portable file cannot update itself, so it is told where to download.
+  updateNeedsDownload(version: string): void {
+    notices.updateAvailable(version)
     notifyOnce(`update:${version}`, `LazyEdge ${version} is available`, `You have ${app.getVersion()}. Open the app to download it; your bots, ledger and keys carry over.`)
+  },
+
+  // From the update check: the new version downloaded in the background and
+  // installs when the app closes, or now with Restart to update.
+  updateReady(version: string): void {
+    available = version
+    ready = version
+    notifyOnce(`ready:${version}`, `LazyEdge ${version} is ready`, `It installs the next time you close the app, or restart now from the banner. Your bots, ledger and keys carry over.`)
     emit()
   },
 

@@ -12,14 +12,18 @@ export function NoticeBar({ state }: { state: NoticesState | null }) {
       {update && (
         <div className={`notice ${update.required ? 'urgent' : 'warn'}`}>
           <div className="notice-text">
-            <b>{update.required ? 'This version needs an update' : `LazyEdge ${update.version} is available`}</b>
+            <b>{update.ready ? `LazyEdge ${update.version} is ready` : update.required ? 'This version needs an update' : `LazyEdge ${update.version} is available`}</b>
             <span>
-              {update.required
-                ? `${update.reason ?? 'The team asks every install below this version to update.'} Your bots, ledger and keys carry over.`
-                : `You have ${__APP_VERSION__}. Download it, close the app and run the new file. Your bots, ledger and keys carry over.`}
+              {update.ready
+                ? `${update.required && update.reason ? `${update.reason} ` : ''}It installs the next time you close the app. Restart to update now; the engine stops for the restart and you press Start again. Your bots, ledger and keys carry over.`
+                : update.required
+                  ? `${update.reason ?? 'The team asks every install below this version to update.'} Your bots, ledger and keys carry over.`
+                  : `You have ${__APP_VERSION__}. Your bots, ledger and keys carry over.`}
             </span>
           </div>
-          <a className="btn primary" href={update.url} target="_blank" rel="noreferrer">Download</a>
+          {update.ready
+            ? <button className="btn primary" onClick={() => void api.installUpdate()}>Restart to update</button>
+            : <a className="btn primary" href={update.url} target="_blank" rel="noreferrer">Download</a>}
         </div>
       )}
       {notices.map((n) => (

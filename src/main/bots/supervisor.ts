@@ -25,7 +25,7 @@ import { v2Read, v2Verdict } from '@shared/combov2'
 import { isMeasured, mainLines, mixedPicks } from '@shared/mixedcombos'
 import { nbaPropLegs, nflBoardLegs, type PickLeg } from '@shared/parlays'
 import { sideMid } from '@shared/marketfirst'
-import { calibrate, recordShift, withHonest, type Calibration } from '@shared/honest'
+import { calibrate, onApiNumber, recordShift, withHonest, type Calibration } from '@shared/honest'
 import { nflGameCodeFrom, ruledSlips } from '../combos/slips'
 import { screen, type Candidate } from '../ai/agent'
 import { accuracy } from './accuracy'
@@ -964,16 +964,30 @@ export class Supervisor extends EventEmitter {
     return { ask: top.bidC === null ? null : (100 - top.bidC) / 100, askSize: null, bid: top.askC === null ? null : (100 - top.askC) / 100 }
   }
 
-  private async requote(signal: Signal): Promise<Signal> {
+  private async requote(signal: Signal, streamOnly = false): Promise<Signal> {
     const quotes: VenueQuote[] = []
     for (const q of signal.quotes) {
       const live = q.venue === 'kalshi' ? this.streamQuote(q.contract, q.side) : null
       if (live) { this.streamReads++; quotes.push({ ...q, ask: live.ask, askSize: live.askSize, bid: live.bid, priceAgeS: 0, feeRate: null }); continue }
+      // A preview of a bot that is off never reads a book over the web: it
+      // keeps the feed's price (12-16: two previews took 100s a cycle).
+      if (streamOnly) { quotes.push(q); continue }
       try {
         const venue = this.venues[q.venue]
         await this.bookSlot()
         this.webReads++
-        const fresh = await venue.quote(q.contract, q.side)
+        // A Kalshi read seeds the price stream, so the next cycle finds this
+        // market there until Kalshi sends a change.
+        const stream = this.stream
+        const fresh = q.venue === 'kalshi' && stream?.connected()
+          ? await (async () => {
+            const started = Date.now()
+            const both = await (venue as KalshiVenue).quoteBoth(q.contract)
+            const c = (x: number | null): number | null => (x === null ? null : Math.round(x * 10000) / 100)
+            stream.seed(q.contract, { bidC: c(both.yes.bid ?? null), askC: c(both.yes.ask), askSize: both.yes.askSize }, started)
+            return both[q.side]
+          })()
+          : await venue.quote(q.contract, q.side)
         const feeRate = q.venue === 'polymarket' ? await (venue as PolymarketVenue).feeRate(q.contract) : fresh?.feeRate ?? null
         quotes.push(fresh ? { ...q, ask: fresh.ask, askSize: fresh.askSize, bid: fresh.bid ?? null, priceAgeS: fresh.priceAgeS, feeRate } : { ...q, priceAgeS: null })
       } catch {
@@ -1043,7 +1057,10 @@ export class Supervisor extends EventEmitter {
     // so it reads none: its skips would only say why it did not buy what it
     // never buys (2026-11-21).
     const apiCombosOnly = bot.combo.source !== 'built' && bot.combo.only && bot.market.lanes.includes('COMBO')
-    for (const raw of apiCombosOnly ? [] : signals) {
+    // A bot on the API's own number reads it before every check (2026-12-17).
+    const view = (s: Signal): Signal => (bot.entry.number === 'api' ? onApiNumber(s) : s)
+    for (const shared of apiCombosOnly ? [] : signals) {
+      const raw = view(shared)
       if (!bot.market.sports.includes(raw.sport) || !bot.market.lanes.includes(raw.lane)) continue
       if (bot.market.phase !== 'both' && bot.market.phase !== raw.phase) continue
       // A pick signal is not a play for a bot that trades on the edge, any more
@@ -1058,10 +1075,11 @@ export class Supervisor extends EventEmitter {
       if (bot.guards.onePositionPerMarket && !bot.guards.add && (openKeys.has(raw.key) || raw.quotes.some((q) => openKeys.has(q.contract)))) { verdict(raw, 'holding', null, 'already holds this market'); continue }
       const pre = preGates(raw, asIf, account, this.context(bot, raw, mine, tickets, venues, openKeys, othersHoldLive))
       if (pre) { skip(raw, pre.gate, pre.detail); continue }
-      survivors.push(raw)
+      // The shared copy is requoted once for every bot; each reads its own view.
+      survivors.push(shared)
     }
 
-    const fresh = (await this.requoteAll(survivors)).sort((x, y) => (y.edgePp ?? -99) - (x.edgePp ?? -99))
+    const fresh = (await this.requoteAll(survivors, preview)).map(view).sort((x, y) => (y.edgePp ?? -99) - (x.edgePp ?? -99))
 
     // Trades approved earlier in this pass count against the limits at once,
     // so one cycle cannot overrun the daily count or a game cap.
@@ -1142,7 +1160,7 @@ export class Supervisor extends EventEmitter {
 
   // One book read per signal per cycle, shared by every bot, at most
   // REQUOTE_CONCURRENCY at a time.
-  private async requoteAll(signals: Signal[]): Promise<Signal[]> {
+  private async requoteAll(signals: Signal[], streamOnly = false): Promise<Signal[]> {
     const out: Signal[] = new Array(signals.length)
     let next = 0
     const worker = async (): Promise<void> => {
@@ -1150,6 +1168,9 @@ export class Supervisor extends EventEmitter {
         const i = next++
         const raw = signals[i]!
         let p = this.requoting.get(raw.key)
+        // A preview reuses a read this cycle already made, and never stores
+        // its own feed priced copy for a bot that trades.
+        if (!p && streamOnly) { out[i] = await this.requote(raw, true); continue }
         if (!p) {
           p = this.requote(raw).then((s) => { this.requoted.set(s.key, s); return s })
           this.requoting.set(raw.key, p)

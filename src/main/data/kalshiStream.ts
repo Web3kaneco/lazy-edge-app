@@ -71,6 +71,19 @@ export class KalshiStream {
   // second behind; a disconnected one is not offered at all.
   top(ticker: string): Top | null { return this.connected() ? this.tops.get(ticker) ?? null : null }
   history(ticker: string): Top[] { return this.hist.get(ticker) ?? [] }
+
+  // A top read over the web, kept as the market's top until Kalshi sends a
+  // change (2026-12-17). Kalshi sends a market only when it changes, so a quiet
+  // rung had no top here and was read over the web again every cycle: about
+  // 530 reads a cycle on 12-16, the engine stuck 2 to 3 minutes a cycle from
+  // 8 to 9:30 PM. Kept only while connected, only for the NFL and NBA markets
+  // the socket carries, and never over a top Kalshi sent after the read began.
+  seed(ticker: string, top: Omit<Top, 'at'>, readStartedAt: number): void {
+    if (!this.connected() || !/^KX(NFL|NBA)/.test(ticker)) return
+    const cur = this.tops.get(ticker)
+    if (cur && cur.at >= readStartedAt) return
+    this.tops.set(ticker, { ...top, at: readStartedAt })
+  }
   // Every market Kalshi has sent with this prefix, for a player's rungs.
   withPrefix(prefix: string): string[] {
     const out: string[] = []

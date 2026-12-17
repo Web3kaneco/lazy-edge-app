@@ -21,6 +21,7 @@ export function botSentence(b: BotSettings): string {
   const even = props && inGame && b.market.propLine === 'even' ? ', in game props only on lines near even' : ''
   const unders = even + (props && b.entry.underEdgePp ? `, unders only at an edge of ${b.entry.underEdgePp[0]} to ${b.entry.underEdgePp[1]} points` : '')
     + (props && b.entry.underFirstMin !== null && b.market.phase !== 'pregame' ? `, in game unders only in the first ${b.entry.underFirstMin} minutes of a quarter` : '')
+    + (props && b.entry.astUnderRoomOff && b.market.phase !== 'pregame' && !b.market.propSidesOff.includes('AST under') ? `, no assist unders with ${b.entry.astUnderRoomOff[0]} to ${b.entry.astUnderRoomOff[1]} more to spare` : '')
 
   let what: string
   if (comboOnly) {
@@ -33,7 +34,7 @@ export function botSentence(b: BotSettings): string {
         : `Builds ${b.combo.legs} leg ${sports} combos from its own plays, up to ${b.combo.maxPerDay} a day`
   } else {
     const lanes = list(b.market.lanes.map((l) => LANES[l] ?? l.toLowerCase()))
-    what = `${b.entry.basis === 'pick' ? 'Buys our pick on' : 'Trades'} ${sports} ${lanes} ${phase}${quarters}${top}${off}${unders}`
+    what = `${b.entry.basis === 'pick' ? 'Buys our pick on' : 'Trades'} ${sports} ${lanes} ${phase}${quarters}${top}${off}${unders}${b.entry.number === 'api' ? ", on the API's own chance" : ''}`
   }
 
   const floors = (inGame ? (['Q1', 'Q2', 'Q3', 'Q4'] as const).filter((q) => b.market.quarters.includes(q)) : []).map((q) => b.entry.minChancePct[q])

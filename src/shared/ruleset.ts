@@ -55,6 +55,8 @@ export function defaultBot(id: string, name: string): BotSettings {
       maxEdgePp: null,
       underEdgePp: null,
       underFirstMin: null,
+      astUnderRoomOff: null,
+      number: 'honest',
       minEvCents: 0.5, // MLB_MIN_EV_C
       edgeHaircut: 0.5, // MLB_EDGE_HAIRCUT, the 811 fill forensic
       priceBandC: [25, 75], // the hot plays work

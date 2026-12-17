@@ -17,6 +17,8 @@ const NAMES: Record<string, string> = {
   'market.propLine': 'Prop line',
   'entry.underEdgePp': 'Prop unders only at an edge of (points)',
   'entry.underFirstMin': 'Prop unders only in the first minutes of a quarter',
+  'entry.astUnderRoomOff': 'Assist unders skipped at this room left',
+  'entry.number': 'Chance it reads',
   'entry.minEdgePp': 'Minimum edge (points)',
   'entry.maxEdgePp': 'Maximum edge (points)',
   'entry.minEvCents': 'Minimum EV (cents)',
@@ -73,12 +75,14 @@ export function fieldName(path: string): string {
 }
 
 export function fieldValue(path: string, v: unknown): string {
-  if (path === 'guards.add' && (v === null || v === undefined)) return 'off'
+  if ((path === 'guards.add' || path === 'entry.astUnderRoomOff') && (v === null || v === undefined)) return 'off'
+  if (path === 'entry.astUnderRoomOff' && Array.isArray(v)) return `room ${v[0]} to ${v[1]}`
   if (path === 'guards.add' && typeof v === 'object') { const a = v as { maxPriceC: number; minEdgePp: number; quarters: string[]; maxUsd: number }; return `${a.quarters.join(', ')}, at ${a.maxPriceC}c or less, ${a.minEdgePp}+ points under our number, up to $${a.maxUsd}` }
   if (v === null || v === undefined) return path.includes('maxTrailing') || path.includes('pickGap') || path.includes('maxSpread') || path.includes('propTopPlayers') || path.includes('maxEdge') || path.includes('underEdge') || path.includes('underFirstMin') ? 'no limit' : 'none'
   if (path === 'market.propTopPlayers') return `top ${v} in the game`
   if (typeof v === 'boolean') return v ? 'yes' : 'no'
   if (path === 'entry.basis') return v === 'pick' ? 'our pick' : 'the edge'
+  if (path === 'entry.number') return v === 'api' ? "the API's own" : 'the honest chance'
   if (path === 'entry.priceBandC' && Array.isArray(v)) return `${v[0]}c to ${v[1]}c`
   if (path.startsWith('entry.minChancePct')) return `${v}%`
   if (path === 'market.venues' && Array.isArray(v)) return v.filter((x) => x !== 'paper').join(', ') || 'every venue with a key'

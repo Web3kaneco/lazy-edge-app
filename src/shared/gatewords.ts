@@ -45,6 +45,7 @@ export const GATES: Record<string, string> = {
   prop_side_off: 'That prop stat and side are switched off for this bot',
   under_edge: "An under outside the bot's edge range for unders",
   under_late: 'An under too far into the quarter for this bot',
+  ast_under_room: 'An assist under with the room left this bot skips',
   max_edge: 'Our number is too far above the price; the market likely knows more',
   pregame_wait: 'Waiting for the last minutes before the start',
   start_unknown: "The game's start time is not known",

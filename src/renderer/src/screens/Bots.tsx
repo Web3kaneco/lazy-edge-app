@@ -285,6 +285,14 @@ export function Bots({ advancedOpen = false }: { advancedOpen?: boolean }) {
                   <option value="pick">Our pick</option>
                 </select>
               </Field>
+              <Field label="Chance it reads" tip="The honest chance is the API's chance lowered by how comebacks really went and by how your own plays like it have done. On 15 and 16 December the API's in game prop chances matched the hit rate (68.7% said, 68.3% won) while the honest chance sat 11 points under; on NBA moneylines it took 73% favorites to 60%. The edge, the minimum chance and every other check read the chance chosen here." hint={edit.entry.number === 'api'
+                ? "Every check reads the API's own chance, not lowered."
+                : 'Every check reads the honest chance, which is only ever lower than the API\'s.'}>
+                <select value={edit.entry.number} onChange={(e) => set((b) => { b.entry.number = e.target.value as BotSettings['entry']['number'] })}>
+                  <option value="honest">The honest chance</option>
+                  <option value="api">The API's own</option>
+                </select>
+              </Field>
               <Field label="Comeback runs" tip={tip('Comeback runs')} hint={edit.entry.run
                 ? 'Buys only the trailing team, from the third quarter, inside the deficit below and when it gets back within 3 often enough. No other play reaches this bot.'
                 : 'Off: an ordinary bot. On: it buys only comeback runs.'}>
@@ -364,6 +372,20 @@ export function Bots({ advancedOpen = false }: { advancedOpen?: boolean }) {
                     <input type="number" min={1} max={15} step={1} placeholder="off" value={edit.entry.underFirstMin ?? ''} style={{ width: 90 }}
                       onChange={(e) => set((b) => { const v = e.target.value === '' ? null : Number(e.target.value); b.entry.underFirstMin = v === null || !Number.isFinite(v) ? null : Math.min(15, Math.max(1, v)) })} />
                     <span className="muted">minutes of a quarter</span>
+                  </div>
+                </Field>
+              )}
+              {edit.market.lanes.includes('PROP') && edit.market.phase !== 'pregame' && (
+                <Field label="Assist unders skipped at this room left" tip="Room is how many more assists the player can get and the under still wins. Across in game props from 24 November, assist unders with 2 left lost 14.7c a contract over 52 and with 3 left lost 10.4c over 62, the same in live, paper and passed over plays; 0 to 1 and 4 or more were about even. Empty skips none." hint={edit.entry.astUnderRoomOff === null
+                  ? 'Off: assist unders at any room left.'
+                  : `Skips in game assist unders with ${edit.entry.astUnderRoomOff[0]} to ${edit.entry.astUnderRoomOff[1]} more to spare.`}>
+                  <div className="row">
+                    <input type="number" min={0} max={20} step={1} placeholder="off" value={edit.entry.astUnderRoomOff?.[0] ?? ''} style={{ width: 70 }}
+                      onChange={(e) => set((b) => { const v = e.target.value === '' ? null : Math.round(Number(e.target.value)); b.entry.astUnderRoomOff = v === null || !Number.isFinite(v) ? null : [Math.min(20, Math.max(0, v)), Math.max(Math.min(20, Math.max(0, v)), b.entry.astUnderRoomOff?.[1] ?? v)] })} />
+                    <span className="muted">to</span>
+                    <input type="number" min={0} max={20} step={1} placeholder="off" value={edit.entry.astUnderRoomOff?.[1] ?? ''} style={{ width: 70 }}
+                      onChange={(e) => set((b) => { const v = e.target.value === '' ? null : Math.round(Number(e.target.value)); b.entry.astUnderRoomOff = v === null || !Number.isFinite(v) ? null : [Math.min(b.entry.astUnderRoomOff?.[0] ?? v, Math.min(20, Math.max(0, v))), Math.min(20, Math.max(0, v))] })} />
+                    <span className="muted">assists to spare</span>
                   </div>
                 </Field>
               )}
