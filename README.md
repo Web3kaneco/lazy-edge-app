@@ -1,6 +1,8 @@
 # LazyEdge Desktop
 
-Run LazyEdge trading bots on your own Windows computer, with your own keys, under settings you control. No coding, no setup files, nothing to install but the app.
+LazyEdge Desktop is a Windows app that runs NBA and NFL trading bots on prediction markets. It works with Kalshi and Novig, with Polymarket on the way, using your own keys and the limits you set. The starter bots begin with practice money, and there is no code to write.
+
+See [how the app works](https://lazyedge.net/desktop), [the data behind it](https://lazyedge.net/sports-odds-api) and [every graded result](https://lazyedge.net/results).
 
 ## Get the app
 
