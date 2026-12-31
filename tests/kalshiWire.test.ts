@@ -11,9 +11,9 @@ describe('the Kalshi socket reader', () => {
     const out: WireEvent[] = []
     const w = new KalshiWire((e) => out.push(e))
     feed(w, { type: 'ticker', sid: 1, msg: { market_ticker: 'KXBTC15M-99JAN08-15', yes_bid_dollars: '0.5' } })
-    feed(w, { type: 'ticker', sid: 1, msg: { market_ticker: 'KXNBAPTS-99JAN08BOSATL-X-20', yes_bid_dollars: '0.61', yes_ask_dollars: '0.63', yes_ask_size_fp: '40', ts_ms: 5 } })
+    feed(w, { type: 'ticker', sid: 1, msg: { market_ticker: 'KXNBAPTS-99JAN08BOSATL-X-20', yes_bid_dollars: '0.61', yes_ask_dollars: '0.63', yes_ask_size_fp: '40', yes_bid_size_fp: '25', ts_ms: 5 } })
     ;(w as unknown as { flush(): void }).flush()
-    expect(out).toEqual([{ t: 'tops', at: expect.any(Number), rows: [['KXNBAPTS-99JAN08BOSATL-X-20', 61, 63, 40, 5]] }])
+    expect(out).toEqual([{ t: 'tops', at: expect.any(Number), rows: [['KXNBAPTS-99JAN08BOSATL-X-20', 61, 63, 40, 5, 25]] }])
     feed(w, { type: 'rfq_created', sid: 2, msg: { id: 'r1', creator_id: 'c', market_ticker: 'KXMVE-X', contracts_fp: '10', mve_selected_legs: [{ market_ticker: 'KXNBAGAME-99JAN08BOSATL-BOS', side: 'yes' }] } })
     expect(out.at(-1)).toMatchObject({ t: 'rfq', rfq: { id: 'r1', contracts: 10, legs: [{ contract: 'KXNBAGAME-99JAN08BOSATL-BOS', side: 'yes' }] } })
   })

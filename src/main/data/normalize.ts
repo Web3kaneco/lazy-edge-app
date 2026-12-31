@@ -50,6 +50,14 @@ export function matchupOf(row: any): string | null {
   return row?.away_team && row?.home_team ? `${row.away_team} @ ${row.home_team}` : null
 }
 
+// The score as the row gives it, for the candidate log (2026-12-21). Missing
+// when the row carries neither team's score.
+export function scoreOf(row: any): Signal['score'] {
+  const home = num(row?.home_score)
+  const away = num(row?.away_score)
+  return home === null && away === null ? undefined : { home, away }
+}
+
 export function parseNflClock(clock: unknown, qtr: unknown): Signal['clock'] {
   const s = typeof clock === 'string' ? clock.trim() : ''
   if (s === 'OT') return { period: 5, secondsRemaining: null, overtime: true }
@@ -324,6 +332,61 @@ export function nflHotPlays(body: any, now: number, maps: Record<string, NflMark
 }
 
 // A play's or a game's clock, from whichever fields the row carries.
+// NFL comebacks (2026-12-22: "a bot for up to ten cents when there is a
+// chance at a comeback"). On 12-21 the Patriots, down 4 with 1:49 left, traded
+// at 1 to 2c while a public win chance had them at 4 to 9%, and won; no bot saw the game,
+// because /v1/nfl/live-plays lists a play only within 300s of a score or a
+// big play. /v1/nfl/live is every game in the air on every engine tick: the
+// score, the clock and the live engine's win chance. Each row gives the
+// trailing team's moneyline as a COMEBACK signal, which only a bot that lists
+// that label reads. The ask is read from the live book before the gates run;
+// the edge here is against the API's own read of the market, and the gates
+// hold it to the price the order would pay.
+export function nflComebacks(rows: any, now: number, maps: Record<string, NflMarketMap> = {}): Normalized {
+  const out: Normalized = { signals: [], refused: [] }
+  for (const g of Array.isArray(rows) ? rows : []) {
+    const gid = String(g?.game_id ?? '')
+    if (!gid) continue
+    const live = g?.live ?? {}
+    if (String(g?.model_source ?? '') !== 'live') { out.refused.push({ source: 'nfl.live', reason: `${gid}: no live number (${g?.model_source ?? 'missing'})` }); continue }
+    const home = num(g?.home_score), away = num(g?.away_score)
+    const pHome = num(live?.win_prob_home)
+    if (home === null || away === null || pHome === null || pHome < 0 || pHome > 1) { out.refused.push({ source: 'nfl.live', reason: `${gid}: score or win chance missing` }); continue }
+    if (home === away) continue
+    const homeTrails = home < away
+    const sideWord = homeTrails ? 'HOME' : 'AWAY'
+    const c = hotPlayContract('MONEYLINE', sideWord, null, maps[gid])
+    if ('refuse' in c) { out.refused.push({ source: 'nfl.live', reason: `${gid}: ${c.refuse}` }); continue }
+    const ourP = homeTrails ? pHome : 1 - pHome
+    // The API's market read, a chance (0 to 1) or cents; null when stale.
+    const mRaw = num(live?.mkt_ml_home)
+    const mHome = mRaw === null ? null : mRaw > 1 ? mRaw / 100 : mRaw
+    const marketP = mHome === null ? null : homeTrails ? mHome : 1 - mHome
+    const q = num(g?.quarter) ?? num(String(g?.quarter ?? '').replace(/^Q/i, ''))
+    const left = num(g?.game_seconds_remaining)
+    const overtime = Boolean(live?.overtime) || (q !== null && q > 4) || /^OT/i.test(String(g?.quarter ?? ''))
+    const clock = q === null ? null : overtime ? { period: Math.max(q, 5), secondsRemaining: num(live?.ot_secs), overtime: true } : left !== null ? { period: q, secondsRemaining: left, overtime: false } : parseNflClock(g?.clock, q)
+    const team = String(homeTrails ? g?.home_team ?? 'HOME' : g?.away_team ?? 'AWAY')
+    const lead = homeTrails ? home - away : away - home
+    const cb = num(live?.comeback_prob)
+    out.signals.push({
+      key: `nfl:${gid}:comeback:MONEYLINE:${sideWord}`,
+      sport: 'NFL', lane: 'MONEYLINE', phase: 'live', gameId: gid,
+      title: `${g?.away_team ?? ''} @ ${g?.home_team ?? ''} ${team} to win, down ${-lead}`.trim(),
+      signalType: `BUY_${sideWord}`, explicitSide: 'yes',
+      ourP, marketP, edgePp: marketP === null ? null : (ourP - marketP) * 100,
+      label: 'COMEBACK', kelly: null, trigger: false, measured: false, clock,
+      quotes: [{ venue: 'kalshi', contract: c.contract, side: c.side, ask: null, askSize: null, priceAgeS: null }],
+      why: `${team} down ${-lead}${g?.clock ? `, ${g.clock} in Q${q}` : ''}; the live engine has them at ${(ourP * 100).toFixed(1)}%${cb !== null ? `, comeback ${(cb * 100).toFixed(1)}%` : ''}`,
+      receivedAt: now,
+      matchup: g?.away_team && g?.home_team ? `${g.away_team} @ ${g.home_team}` : null,
+      score: { home, away },
+      team: { lead, winP: marketP }
+    })
+  }
+  return out
+}
+
 function nflPlayClock(r: any): Signal['clock'] {
   return parseNflClock(r?.clock ?? r?.game_clock, r?.qtr ?? r?.quarter ?? r?.period)
 }
@@ -515,7 +578,7 @@ export function nbaRunSignals(body: any, now: number): Normalized {
       label: 'PRICE_GAP', kelly: null, trigger: false, measured: false, clock,
       quotes: [{ venue: 'kalshi', contract: ticker, side: 'yes', ask: null, askSize: null, priceAgeS: null }],
       why: `down ${comeback.deficit ?? '?'}, gets back within 3 ${Math.round(comeback.coverP * 100)}% of the time from here${r.momentum_state && r.momentum_state !== 'NEUTRAL' ? `; momentum ${String(r.momentum_state).toLowerCase().replace('_', ' ')}` : ''}`,
-      receivedAt: now, matchup: matchupOf(r), team: nbaTeamState(r, home),
+      receivedAt: now, matchup: matchupOf(r), score: scoreOf(r), team: nbaTeamState(r, home),
       comeback, momentum: momentumOf(r), runOnly: true
     })
   }
@@ -554,7 +617,7 @@ export function nbaLiveEdges(body: any, now: number, picks = false): Normalized 
         edgePp, label: 'PRICE_GAP', kelly: null, trigger: false, measured: false, clock,
         quotes: ticker ? [{ venue: 'kalshi', contract: ticker, side: 'yes', ask: null, askSize: null, priceAgeS: null }] : [],
         why: r.momentum_state && r.momentum_state !== 'NEUTRAL' ? `Momentum ${String(r.momentum_state).toLowerCase().replace('_', ' ')}` : null,
-        receivedAt: now, matchup: matchupOf(r),
+        receivedAt: now, matchup: matchupOf(r), score: scoreOf(r),
         team: nbaTeamState(r, home),
         ...(pickOnly ? { pickOnly: true } : {}),
         ...(comeback ? { comeback } : {}),
@@ -583,6 +646,45 @@ export function nbaLiveEdges(body: any, now: number, picks = false): Normalized 
     const ourPick = pickHome ? pHome : 1 - pHome
     const mPick = mid === null || mid <= 0 || mid >= 1 ? null : pickHome ? mid : 1 - mid
     out.signals.push(build(pickHome, ticker, mPick === null ? null : (ourPick - mPick) * 100, true))
+  }
+  return out
+}
+
+// Both teams of every NBA game on the live feed, each on its own Kalshi
+// ticker at our chance (2026-12-18, for the Combos screen's team lines: "I
+// need to see which teams make sense in a combo ... everything is filtered
+// and no edge but still they may work"). The bots never read these: the
+// board only carries a moneyline when the feed flags a trade or a pick bot
+// is on, so the combos screen reads the feed itself.
+export function nbaGameSides(body: any, now: number): Normalized {
+  const out: Normalized = { signals: [], refused: [] }
+  for (const r of Array.isArray(body) ? body : []) {
+    const gid = String(r?.game_id ?? '')
+    const clock = parseNbaClock(r?.clock, r?.period)
+    // Before the tip our_prob is the pregame number, fine to read however old
+    // the live model's last tick; once under way the live checks hold.
+    if (!gid || r?.signal_stale || (nbaPhase(r, clock) === 'live' && nbaRowProblem(r))) continue
+    const pHome = num(r.our_prob)
+    if (pHome === null || pHome <= 0 || pHome >= 1) continue
+    const mid = num(r.kalshi_implied)
+    const tip = r.tip_time ? Date.parse(String(r.tip_time)) : NaN
+    for (const home of [true, false]) {
+      const ticker = String((home ? r.kalshi_home_ticker : r.kalshi_away_ticker) ?? '')
+      if (!ticker) continue
+      const team = home ? r.home_team : r.away_team
+      const ourP = home ? pHome : 1 - pHome
+      const marketP = mid === null || mid <= 0 || mid >= 1 ? null : home ? mid : 1 - mid
+      out.signals.push({
+        key: `nba:${gid}:MONEYLINE:${home ? 'home' : 'away'}`, sport: 'NBA', lane: 'MONEYLINE', phase: nbaPhase(r, clock), gameId: gid,
+        title: `${r.away_team ?? ''} @ ${r.home_team ?? ''} ${team ?? ''} to win`.trim(),
+        signalType: home ? 'BUY_HOME' : 'BUY_AWAY', explicitSide: 'yes',
+        ourP, marketP, edgePp: marketP === null ? null : (ourP - marketP) * 100,
+        label: 'LEAN', kelly: null, trigger: false, measured: false, clock,
+        quotes: [{ venue: 'kalshi', contract: ticker, side: 'yes', ask: null, askSize: null, priceAgeS: null }],
+        why: null, receivedAt: now, matchup: matchupOf(r), score: scoreOf(r), pickOnly: true,
+        ...(Number.isFinite(tip) ? { startsAt: tip } : {})
+      })
+    }
   }
   return out
 }
@@ -661,7 +763,7 @@ export function nbaPicks(body: any, now: number): Normalized {
       ourP: p, marketP: price, edgePp: raw === null ? null : raw * 100,
       label: 'PRICE_GAP', kelly: null, trigger: false, measured: false, clock: phase === 'live' ? clock : null,
       quotes: [{ venue: 'kalshi', contract: ticker, side: 'yes', ask: null, askSize: null, priceAgeS: null }],
-      why, receivedAt: now, matchup: matchupOf(r),
+      why, receivedAt: now, matchup: matchupOf(r), score: scoreOf(r),
       team: state, pickOnly: true,
       ...(changed === null ? {} : { pickChanged: changed }),
       ...((): { comeback?: NonNullable<Signal['comeback']> } => { const c = comebackOf(r); return c ? { comeback: c } : {} })()
@@ -718,7 +820,7 @@ export function nbaSpreadLadder(liveRow: any, rungs: any, now: number): Normaliz
       label: r.best_edge ? 'PRICE_GAP' : 'TAIL_RUNG', kelly: null, trigger: false, measured: false, clock,
       quotes: [{ venue: 'kalshi', contract: ticker, side, ask: null, askSize: null, priceAgeS: null }],
       why: r.best_edge ? 'The ladder rung with the widest disagreement, the one the server marks for bots.' : null,
-      receivedAt: now, matchup: matchupOf(liveRow),
+      receivedAt: now, matchup: matchupOf(liveRow), score: scoreOf(liveRow),
       team: nbaTeamState(liveRow, backsHome)
     })
   }
@@ -758,6 +860,14 @@ function feedRungs(v: unknown): { line: number; pOver: number; ticker?: string }
     out.push({ line, pOver, ...(r?.ticker ? { ticker: String(r.ticker) } : {}) })
   }
   return out.length ? out : null
+}
+
+// A short id or label from the feed as text, or null.
+function idText(v: unknown): string | null {
+  if (typeof v === 'number' && Number.isFinite(v)) return String(v)
+  if (typeof v !== 'string') return null
+  const t = v.trim()
+  return t && t.length <= 64 ? t : null
 }
 
 export function nbaProps(body: unknown, now: number): Normalized {
@@ -823,10 +933,21 @@ export function nbaProps(body: unknown, now: number): Normalized {
           label: 'PRICE_GAP', kelly: null, trigger: false, measured: false, clock,
           quotes: ticker ? [{ venue: 'kalshi', contract: ticker, side: over ? 'yes' : 'no', ask: null, askSize: null, priceAgeS: null }] : [],
           why: `${Math.round(ourP * 100)}% to go ${over ? 'over' : 'under'} ${line}${sofar !== null ? `, ${sofar} so far` : ''}${back !== null ? `; on the bench, ${Math.round(back * 100)}% to come back tonight` : ''}`,
-          receivedAt: now, matchup,
+          receivedAt: now, matchup, score: scoreOf(g),
           prop: {
             line, soFar: sofar, over, teamLead, rank, player: name, stat: s.key,
-            ...(live ? { statsAt: epochMs(p.updated_at), pricedAt: epochMs(p.c2_priced_at), liveModel: p.live_model ? String(p.live_model) : null, minutes: num(p.minutes_played), mean: num(p[`${s.pre}projected_final`]), rungs: feedRungs(p[`${s.key}_rungs`]) } : {})
+            ...(live ? { statsAt: epochMs(p.updated_at), pricedAt: epochMs(p.c2_priced_at), liveModel: p.live_model ? String(p.live_model) : null, minutes: num(p.minutes_played), mean: num(p[`${s.pre}projected_final`]), rungs: feedRungs(p[`${s.key}_rungs`]), chanceSource: idText(p[`${s.key}_chance_source`]),
+              // c2's rest of game minutes and its per minute rate on this
+              // stat, asked for by the backtests team 12-21 and not yet in the
+              // guide: read as rest_min_proj on the player and
+              // <stat>_rate_per_min_proj on each stat, the names asked of the
+              // API, unset until served.
+              restMin: num(p.rest_min_proj), ratePerMin: num(p[`${s.key}_rate_per_min_proj`]),
+              build: idText(p.c2_version ?? p.c2_build ?? p.live_model_version ?? g.c2_version ?? g.c2_build) } : {}),
+            // For the backtests team's trade by trade join (2026-12-21). The
+            // guide names no athlete id or build field, so the likely names are
+            // read and a missing one stays unset.
+            athleteId: idText(p.athlete_id ?? p.espn_athlete_id ?? p.player_id ?? p.espn_id)
           }
         })
       }

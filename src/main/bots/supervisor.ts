@@ -5,7 +5,7 @@
 import { app } from 'electron'
 import { EventEmitter } from 'node:events'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { newestBoxAt, propAges, type PropAges } from '@shared/proprungs'
+import { ladderPrefix, newestBoxAt, propAges, type PropAges } from '@shared/proprungs'
 import type { KalshiStream } from '../data/kalshiStream'
 import type { ContractSide } from '@shared/signal'
 import { join } from 'node:path'
@@ -16,9 +16,11 @@ import { kalshiFee } from '../rules/fees'
 import { tradingDay } from '@shared/day'
 import { addExitFill, bidFromOtherAsk, exitFee, followExitDue, newExit, nothingHeld, runExitDue, paperExitFill, positionPnl, timeExitDue, withOrderTotals, type CashOutResult, type TicketExit } from '@shared/exits'
 import { isLimitGate, type HeldBack, type LimitGate } from '@shared/limits'
+import { takeWords } from '@shared/reasons'
 import { rulesOf } from '@shared/review'
 import type { AccountSettings, BotSettings, VenueId } from '@shared/schema'
 import { playTags, type BotVerdict, type Signal, type VenueQuote } from '@shared/signal'
+import { trendBook, trendOf, type TrendRecord, type TrendVerdict } from '@shared/trends'
 import { REAL_VENUES, usableVenues, type NovigReading, type RealVenue } from '@shared/venues'
 import { kalshiGameCode, kalshiRungs, nameKey, rankSlips, type KalshiRung, type Ranked } from '@shared/nflcombos'
 import { v2Read, v2Verdict } from '@shared/combov2'
@@ -31,11 +33,13 @@ import { screen, type Candidate } from '../ai/agent'
 import { accuracy } from './accuracy'
 import { ai } from '../ai/registry'
 import { lazyedge, NotSignedInError, PlanInactiveError } from '../data/lazyedge'
-import { matchupOf, mlbEdges, nflBoardPhase, nflInfoToKalshi, nbaLiveEdges, nbaRunSignals, nbaPicks, nbaProps, nbaRowProblem, nbaSpreadLadder, nflBoardRows, nflHotPlays, nflMarketMaps, type NflMarketMap, type Normalized } from '../data/normalize'
+import { matchupOf, mlbEdges, nflBoardPhase, nflComebacks, nflInfoToKalshi, nbaLiveEdges, nbaRunSignals, nbaPicks, nbaProps, nbaRowProblem, nbaSpreadLadder, nflBoardRows, nflHotPlays, nflMarketMaps, type NflMarketMap, type Normalized } from '../data/normalize'
 import { evaluate, preGates, type GateContext, type TradeDecision, type VenueState } from '../rules/gates'
 import { kalshiTwin, type Position } from '../rules/stance'
 import { heldContract, isOpen, ledger, type Ticket } from '../store/ledger'
 import { missed } from '../store/missed'
+import { candidates } from '../store/candidates'
+import type { SeenBook } from '@shared/candidates'
 import { keepSample } from '../store/samples'
 import { PlayTrail } from './trail'
 import { settingsStore } from '../store/settings'
@@ -667,10 +671,12 @@ export class Supervisor extends EventEmitter {
     try {
       const dir = join(app.getPath('userData'), 'speed')
       mkdirSync(dir, { recursive: true })
-      appendFileSync(join(dir, `cycles-${tradingDay(now)}.jsonl`), `${JSON.stringify({ at: now, boxKick, boxKicks: this.boxKicks, totalMs, cadenceMs: this.cadenceMs(), venuesMs: t.venuesMs, feedMs: t.feedMs, botsMs: t.botsMs, tailMs: t.tailMs, slowest, props: t.props, propsSlateAgeS: this.nbaPropsCache ? Math.round((now - this.nbaPropsCache.at) / 1000) : null, propsReads: { ...this.propsReads, avgMs: this.propsReads.n ? Math.round(this.propsReads.ms / this.propsReads.n) : null }, streamReads: this.streamReads, webReads: this.webReads, error: this.state.lastError })}\n`)
+      appendFileSync(join(dir, `cycles-${tradingDay(now)}.jsonl`), `${JSON.stringify({ at: now, boxKick, boxKicks: this.boxKicks, totalMs, cadenceMs: this.cadenceMs(), venuesMs: t.venuesMs, feedMs: t.feedMs, botsMs: t.botsMs, tailMs: t.tailMs, slowest, props: t.props, propsSlateAgeS: this.nbaPropsCache ? Math.round((now - this.nbaPropsCache.at) / 1000) : null, propsReads: { ...this.propsReads, avgMs: this.propsReads.n ? Math.round(this.propsReads.ms / this.propsReads.n) : null }, streamReads: this.streamReads, webReads: this.webReads, novigReads: this.novigReads, novigMs: this.novigMs, error: this.state.lastError })}\n`)
     this.propsReads = { n: 0, failed: 0, ms: 0 }
     this.streamReads = 0
     this.webReads = 0
+    this.novigReads = 0
+    this.novigMs = 0
     } catch { /* timing is a record only */ }
   }
 
@@ -778,7 +784,12 @@ export class Supervisor extends EventEmitter {
       // Kalshi's own game markets (data/nflkalshi.ts), board and hot plays alike.
       const live = await lazyedge.nflLivePlays()
       keepSample('nfl-live-plays', live, now)
-      const gameIds = [...Object.keys(this.nflMaps), ...this.boardCache.signals.map((s) => s.gameId), ...((live?.plays ?? []) as any[]).map((p) => String(p?.game_id ?? '')).filter(Boolean)]
+      // Every game in the air on every tick, for a bot that buys comebacks
+      // (label COMEBACK, 2026-12-22); read only while one is on.
+      const wantsComebacks = bots.some((b) => b.enabled && b.market.sports.includes('NFL') && (b.market.labels as string[]).includes('COMEBACK'))
+      const state = wantsComebacks ? await lazyedge.nflLive() : null
+      if (state) keepSample('nfl-live', state, now)
+      const gameIds = [...Object.keys(this.nflMaps), ...this.boardCache.signals.map((s) => s.gameId), ...((live?.plays ?? []) as any[]).map((p) => String(p?.game_id ?? '')).filter(Boolean), ...(Array.isArray(state) ? state : []).map((g: any) => String(g?.game_id ?? '')).filter(Boolean)]
       add({ signals: [], refused: await this.matchNflMoneylines(gameIds) })
       // The board is cached for five minutes, so whether its game has kicked
       // off is worked out again every cycle.
@@ -803,6 +814,7 @@ export class Supervisor extends EventEmitter {
       }
       mapNflHotLines(live, hot, this.nflMaps, ladders)
       add(hot)
+      if (state) add(nflComebacks(state, now, this.nflMaps))
     })
     if (sports.has('MLB')) await feedFor('MLB', running.has('MLB'), 'mlb', async () => { add(mlbEdges(await lazyedge.mlbEdges(), now)) })
     if (sports.has('NBA')) await feedFor('NBA', running.has('NBA'), 'nba', async () => {
@@ -953,6 +965,8 @@ export class Supervisor extends EventEmitter {
   private stream: KalshiStream | null = null
   private streamReads = 0
   private webReads = 0
+  private novigReads = 0
+  private novigMs = 0
   setStream(s: KalshiStream): void { this.stream = s }
   private streamQuote(contract: string, side: ContractSide): { ask: number | null; askSize: number | null; bid: number | null } | null {
     const s = this.stream
@@ -961,21 +975,29 @@ export class Supervisor extends EventEmitter {
     const top = s.top(contract)
     if (!top || (top.askC === null && top.bidC === null)) return null
     if (side === 'yes') return { ask: top.askC === null ? null : top.askC / 100, askSize: top.askSize, bid: top.bidC === null ? null : top.bidC / 100 }
-    return { ask: top.bidC === null ? null : (100 - top.bidC) / 100, askSize: null, bid: top.askC === null ? null : (100 - top.askC) / 100 }
+    return { ask: top.bidC === null ? null : (100 - top.bidC) / 100, askSize: top.bidSize ?? null, bid: top.askC === null ? null : (100 - top.askC) / 100 }
   }
 
-  private async requote(signal: Signal, streamOnly = false): Promise<Signal> {
+  // `kalshiOnly` is a paper bot's read: paper prices off Kalshi, never Novig
+  // (gates.ts route), so a Novig book is not read for it and its feed price is
+  // left out of the edge (2026-12-18: NBA In Game Data, paper, spent 15s of
+  // every cycle reading about 60 Novig books it could not use).
+  private async requote(signal: Signal, streamOnly = false, kalshiOnly = false): Promise<Signal> {
     const quotes: VenueQuote[] = []
+    const unread = new Set<VenueQuote>()
     for (const q of signal.quotes) {
       const live = q.venue === 'kalshi' ? this.streamQuote(q.contract, q.side) : null
       if (live) { this.streamReads++; quotes.push({ ...q, ask: live.ask, askSize: live.askSize, bid: live.bid, priceAgeS: 0, feeRate: null }); continue }
       // A preview of a bot that is off never reads a book over the web: it
       // keeps the feed's price (12-16: two previews took 100s a cycle).
       if (streamOnly) { quotes.push(q); continue }
+      if (kalshiOnly && q.venue === 'novig') { quotes.push(q); unread.add(q); continue }
+      const startedAt = Date.now()
       try {
         const venue = this.venues[q.venue]
-        await this.bookSlot()
+        if (q.venue !== 'novig') await this.bookSlot()
         this.webReads++
+        if (q.venue === 'novig') this.novigReads++
         // A Kalshi read seeds the price stream, so the next cycle finds this
         // market there until Kalshi sends a change.
         const stream = this.stream
@@ -984,7 +1006,7 @@ export class Supervisor extends EventEmitter {
             const started = Date.now()
             const both = await (venue as KalshiVenue).quoteBoth(q.contract)
             const c = (x: number | null): number | null => (x === null ? null : Math.round(x * 10000) / 100)
-            stream.seed(q.contract, { bidC: c(both.yes.bid ?? null), askC: c(both.yes.ask), askSize: both.yes.askSize }, started)
+            stream.seed(q.contract, { bidC: c(both.yes.bid ?? null), askC: c(both.yes.ask), askSize: both.yes.askSize, bidSize: both.no.askSize }, started)
             return both[q.side]
           })()
           : await venue.quote(q.contract, q.side)
@@ -992,10 +1014,12 @@ export class Supervisor extends EventEmitter {
         quotes.push(fresh ? { ...q, ask: fresh.ask, askSize: fresh.askSize, bid: fresh.bid ?? null, priceAgeS: fresh.priceAgeS, feeRate } : { ...q, priceAgeS: null })
       } catch {
         quotes.push({ ...q, priceAgeS: null }) // unreadable book is stale, never trusted
+      } finally {
+        if (q.venue === 'novig') this.novigMs += Date.now() - startedAt
       }
     }
-    const edges = quotes.filter((q) => q.ask !== null && signal.ourP !== null).map((q) => (signal.ourP! - q.ask!) * 100)
-    const next = { ...signal, quotes, edgePp: edges.length ? Math.max(...edges) : null }
+    const edges = quotes.filter((q) => !unread.has(q) && q.ask !== null && signal.ourP !== null).map((q) => (signal.ourP! - q.ask!) * 100)
+    const next = { ...signal, quotes, edgePp: edges.length ? Math.max(...edges) : null, bookReadAt: Date.now() }
     return { ...next, trail: this.trail.read(next, Date.now()) }
   }
 
@@ -1044,8 +1068,8 @@ export class Supervisor extends EventEmitter {
     // after another, so a pick bought earlier in this cycle is already here.
     const othersHoldLive = new Map(tickets.filter((t) => t.botId !== bot.id && t.venue !== 'paper' && t.status !== 'dry_run' && isOpen(t)).map((t) => [t.signalKey, t.botName] as const))
     const asIf = preview ? { ...bot, enabled: true } : bot
-    const verdict = (s: Signal, outcome: BotVerdict['outcome'], gate: string | null, detail: string): void => {
-      ;(this.verdicts[s.key] ??= []).push({ botId: bot.id, botName: bot.name, enabled: !preview, outcome, gate, detail })
+    const verdict = (s: Signal, outcome: BotVerdict['outcome'], gate: string | null, detail: string, reason?: string): void => {
+      ;(this.verdicts[s.key] ??= []).push({ botId: bot.id, botName: bot.name, enabled: !preview, outcome, gate, detail, ...(reason ? { reason } : {}) })
     }
     const skip = (s: Signal, gate: string, detail: string): void => {
       verdict(s, 'skip', gate, detail)
@@ -1079,7 +1103,7 @@ export class Supervisor extends EventEmitter {
       survivors.push(shared)
     }
 
-    const fresh = (await this.requoteAll(survivors, preview)).map(view).sort((x, y) => (y.edgePp ?? -99) - (x.edgePp ?? -99))
+    const fresh = (await this.requoteAll(survivors, preview, bot.mode !== 'live')).map(view).sort((x, y) => (y.edgePp ?? -99) - (x.edgePp ?? -99))
 
     // Trades approved earlier in this pass count against the limits at once,
     // so one cycle cannot overrun the daily count or a game cap.
@@ -1095,16 +1119,27 @@ export class Supervisor extends EventEmitter {
       const ctx = this.context(bot, signal, mine, tickets, venues, openKeys, othersHoldLive)
       ctx.botTradesToday += pendingTrades
       ctx.gameExposureUsd += pendingGameUsd.get(signal.gameId) ?? 0
+      if (bot.mode === 'live') ctx.accountGameExposureUsd = (ctx.accountGameExposureUsd ?? 0) + (pendingGameUsd.get(signal.gameId) ?? 0)
       ctx.accountOpenExposureUsd += pendingLiveUsd
       ctx.gamePositions = [...ctx.gamePositions, ...pendingPositions.filter((p) => p.gameId === signal.gameId)]
       // An add comes on a later look than the buy it adds to, never in the same
       // one: a board row and a hot play on one ticker are not a stack.
-      ctx.addsToday = (ctx.addsToday ?? 0) + pendingPositions.filter((p) => p.gameId === signal.gameId).length
+      const pendingOnGame = pendingPositions.filter((p) => p.gameId === signal.gameId).length
+      ctx.addsToday = (ctx.addsToday ?? 0) + pendingOnGame
+      // One entry a game holds inside one look too (2026-12-20: a
+      // bot bought IND wins and NO TEN wins 0.2s apart in the same pass).
+      ctx.gameEntriesToday = (ctx.gameEntriesToday ?? 0) + pendingOnGame
+      // One entry per player and stat holds inside one look too: the biggest
+      // gap, first in the sorted look, takes it.
+      if (bot.guards.onePerPlayerStat && !ctx.playerStatEntered) ctx.playerStatEntered = playerStatBought(signal, pendingPositions.filter((p) => p.gameId === signal.gameId).map((p) => p.contract))
       const decision = evaluate(signal, asIf, account, ctx)
       if (decision.kind === 'skip') { skip(signal, decision.gate, decision.detail); continue }
       const what = `${decision.side.toUpperCase()} ${decision.contracts} @ ${decision.limitPriceC}c on ${decision.venue}, ev ${decision.evCents.toFixed(1)}c`
-      verdict(signal, 'take', null, bot.decider.kind === 'agent' ? `${what}; the agent screens it first` : what)
+      verdict(signal, 'take', null, bot.decider.kind === 'agent' ? `${what}; the agent screens it first` : what,
+        takeWords({ limitPriceC: decision.limitPriceC, avgFillC: null, filledContracts: 0, evCents: decision.evCents, play: { ourP: signal.ourP }, rules: rulesOf(bot) })[0])
       if (preview) continue
+      // One doubled play a game, across every bot, from this moment.
+      if (decision.doubled) this.doubledGames.set(signal.gameId, today())
       // A play priced off Kalshi can be a combo leg. A combos only bot takes
       // it as a leg and never alone.
       if (combos && decision.priceSource === 'kalshi' && signal.ourP !== null && signal.edgePp !== null) {
@@ -1153,24 +1188,31 @@ export class Supervisor extends EventEmitter {
       const why = screened.reasons.get(c.id) ?? null
       if (screened.take.has(c.id)) { await this.place(bot, c.signal, c.decision, why); continue }
       const mineNow = this.verdicts[c.signal.key]?.find((v) => v.botId === bot.id)
-      if (mineNow) Object.assign(mineNow, { outcome: 'skip', gate: 'agent_declined', detail: why ?? 'no verdict' })
+      if (mineNow) Object.assign(mineNow, { outcome: 'skip', gate: 'agent_declined', detail: why ?? 'no verdict', reason: undefined })
       this.skip(bot, c.signal, 'agent_declined', why ?? 'no verdict')
     }
   }
 
   // One book read per signal per cycle, shared by every bot, at most
   // REQUOTE_CONCURRENCY at a time.
-  private async requoteAll(signals: Signal[], streamOnly = false): Promise<Signal[]> {
+  // A paper bot (kalshiOnly) reuses a full read a live bot made this cycle, and
+  // keeps its own Kalshi only reads apart, so no live bot gets one.
+  private async requoteAll(signals: Signal[], streamOnly = false, kalshiOnly = false): Promise<Signal[]> {
     const out: Signal[] = new Array(signals.length)
     let next = 0
     const worker = async (): Promise<void> => {
       while (next < signals.length) {
         const i = next++
         const raw = signals[i]!
-        let p = this.requoting.get(raw.key)
+        let p = this.requoting.get(raw.key) ?? (kalshiOnly ? this.requoting.get(`${raw.key}|kalshi`) : undefined)
         // A preview reuses a read this cycle already made, and never stores
         // its own feed priced copy for a bot that trades.
         if (!p && streamOnly) { out[i] = await this.requote(raw, true); continue }
+        if (!p && kalshiOnly) {
+          // The Board shows it until a full read of the same play comes in.
+          p = this.requote(raw, false, true).then((s) => { if (!this.requoted.has(s.key)) this.requoted.set(s.key, s); return s })
+          this.requoting.set(`${raw.key}|kalshi`, p)
+        }
         if (!p) {
           p = this.requote(raw).then((s) => { this.requoted.set(s.key, s); return s })
           this.requoting.set(raw.key, p)
@@ -1196,6 +1238,15 @@ export class Supervisor extends EventEmitter {
   private calibration(): Map<string, Calibration> {
     if (!this.calib || Date.now() - this.calib.at > 10 * 60_000) this.calib = { at: Date.now(), map: calibrate(ledger.tickets(90)) }
     return this.calib.map
+  }
+
+  // Every settled single trade by kind, for bots that double on proven
+  // trends (shared/trends.ts), worked out again every ten minutes.
+  private trends: { at: number; book: Map<string, TrendRecord> } | null = null
+  private trendFor(signal: Signal): TrendVerdict | null {
+    if (!this.trends || Date.now() - this.trends.at > 10 * 60_000) this.trends = { at: Date.now(), book: trendBook(ledger.tickets(3650)) }
+    const contract = signal.quotes[0]?.contract ?? signal.key.split(':')[3] ?? ''
+    return trendOf(this.trends.book, { sport: signal.sport, lane: signal.lane, phase: signal.phase, quarter: playTags(signal).quarter, propOver: signal.prop?.over ?? null, contract, title: signal.title })
   }
 
   // When a play's game starts, for the pregame window: the NBA tip from the
@@ -1233,7 +1284,10 @@ export class Supervisor extends EventEmitter {
   // and reading account.json each call). The lists are the ones runBot passes
   // for the whole run, so the answers are the same as before.
   private mineFacts = new WeakMap<Ticket[], { day: string; open: Ticket[]; todays: Ticket[]; pnl: number; trades: number; bySignal: Map<string, Ticket[]> }>()
-  private allFacts = new WeakMap<Ticket[], { day: string; liveOpen: number; novigOpen: number; livePnl: number }>()
+  private allFacts = new WeakMap<Ticket[], { day: string; liveOpen: number; novigOpen: number; livePnl: number; doubled: Set<string> }>()
+  // Games given their one doubled play today in this run, by day, so a
+  // second bot in the same look sees it before the ledger does.
+  private doubledGames = new Map<string, string>()
   private keyedCache: { at: number; v: RealVenue[] } | null = null
   private keyedNow(): RealVenue[] {
     if (!this.keyedCache || Date.now() - this.keyedCache.at > 2000) this.keyedCache = { at: Date.now(), v: this.keyed() }
@@ -1254,7 +1308,9 @@ export class Supervisor extends EventEmitter {
     let a = this.allFacts.get(all)
     if (!a || a.day !== day) {
       const live = all.filter((t) => t.venue !== 'paper')
-      a = { day, liveOpen: openCost(live), novigOpen: openCost(all.filter((t) => t.venue === 'novig')), livePnl: realised(live.filter((t) => today(t.createdAt) === day)) }
+      // A doubled trade says so in its audit (gates.ts, "proven, stake x2").
+      const doubled = new Set(all.filter((t) => t.filledContracts > 0 && today(t.createdAt) === day && t.audit?.some((l) => /proven, stake x/.test(l))).map((t) => t.gameId))
+      a = { day, liveOpen: openCost(live), novigOpen: openCost(all.filter((t) => t.venue === 'novig')), livePnl: realised(live.filter((t) => today(t.createdAt) === day)), doubled }
       this.allFacts.set(all, a)
     }
     const onGame = (t: Ticket): boolean => t.gameId === signal.gameId || Boolean(t.legs?.some((l) => l.gameId === signal.gameId))
@@ -1280,6 +1336,11 @@ export class Supervisor extends EventEmitter {
         ? t.legs.filter((l) => l.gameId === signal.gameId).map((l) => ({ contract: l.contract, side: l.side }))
         : t.gameId === signal.gameId ? [{ contract: heldContract(t), side: t.side }] : []),
       gameExposureUsd: openCost(mine.filter(onGame)),
+      // Every live bot on this game: its open money, and its single positions
+      // a second live bot may not hold again under any name (2026-12-20).
+      accountGameExposureUsd: openCost(all.filter((t) => t.venue !== 'paper' && onGame(t))),
+      othersLivePositions: all.filter((t) => t.botId !== bot.id && t.venue !== 'paper' && t.status !== 'dry_run' && isOpen(t) && t.gameId === signal.gameId && !t.legs?.length)
+        .map((t) => ({ contract: heldContract(t), side: t.side, botName: t.botName })),
       accountOpenExposureUsd: a.liveOpen,
       novigOpenUsd: a.novigOpen,
       botDailyPnlUsd: m.pnl,
@@ -1290,13 +1351,16 @@ export class Supervisor extends EventEmitter {
       // its key, so Kalshi still refuses it as a duplicate.
       entriesToday: sameSignal.filter((t) => t.filledContracts > 0).length,
       gameEntriesToday: m.todays.filter((t) => t.filledContracts > 0 && onGame(t)).length,
+      playerStatEntered: bot.guards.onePerPlayerStat ? playerStatBought(signal, m.todays.filter((t) => t.filledContracts > 0 && onGame(t)).map((t) => heldContract(t))) : null,
       addsToday: m.todays.filter((t) => t.add && onGame(t) && t.status !== 'rejected' && !(t.status === 'cancelled' && t.filledContracts === 0)).length,
       attemptsToday: sameSignal.length,
       // Orders Kalshi answered as cancelled with nothing filled. Each is known
       // to be over, so the next try needs its own id; a lost answer is not
       // counted and keeps its key (2026-11-21: 25 "order already exists").
       cancelledToday: sameSignal.filter((t) => t.status === 'cancelled' && t.filledContracts === 0).length,
-      restedToday: sameSignal.filter((t) => t.restS != null).length
+      restedToday: sameSignal.filter((t) => t.restS != null).length,
+      trend: bot.size.doubleOnTrends && bot.size.sizing === 'flat' ? this.trendFor(signal) : null,
+      trendDoubledOnGame: a.doubled.has(signal.gameId) || this.doubledGames.get(signal.gameId) === day
     }
   }
 
@@ -1339,7 +1403,7 @@ export class Supervisor extends EventEmitter {
       why: [signal.why, agentReason && `Agent: ${agentReason}`].filter(Boolean).join(' · ') || null,
       audit: [...d.audit, `ev ${d.evCents.toFixed(2)}c, breakeven ${(d.breakeven * 100).toFixed(1)}%, calibrated p ${(d.pCalibrated * 100).toFixed(1)}%`, ...(res.evidence ? [res.evidence] : [])],
       error: res.error,
-      play: playTags(signal),
+      play: { ...playTags(signal), ...(d.book ? { book: d.book } : {}) },
       rules: rulesOf(bot),
       ...(d.rest ? { restS: d.autoCancelS } : {}),
       ...(d.add ? { add: true as const } : {}),
@@ -1350,16 +1414,31 @@ export class Supervisor extends EventEmitter {
         : null
     }
     ledger.append({ type: 'ticket', ticket })
+    // The candidate log's row for this order. A refusal names only its code,
+    // never the venue's text, which can carry balances.
+    if (signal.sport === 'NBA') {
+      const word = res.status === 'filled' ? 'bought' : res.status === 'partial' ? 'bought, partly filled' : res.status === 'resting' ? 'bid resting'
+        : res.status === 'cancelled' ? 'not filled' : `rejected${res.error ? ` ${res.error.split(':')[0]!.trim().slice(0, 40)}` : ''}`
+      candidates.note(bot, signal, word, this.seenBook(signal), { contracts: res.filledContracts, paidC: res.avgFillC }, true, now)
+    }
     // The kill switch pressed while the order was in flight: pull what rests.
     if (d.venue !== 'paper' && res.venueOrderId && (res.status === 'resting' || res.status === 'partial') && settingsStore.account().killSwitch) {
       try {
         await this.venues[d.venue].cancel(res.venueOrderId, ticket.contract)
-        this.update(ticket, { status: res.filledContracts > 0 ? 'partial' : 'cancelled', venueOrderId: null, costUsd: filledCost(res.filledContracts, res.avgFillC, d.limitPriceC) })
+        // Its final fills from the venue, as the kill switch reads them; a read
+        // that fails keeps it under its id, so reconcile reads it (12-24 review).
+        const u = await this.venues[d.venue].status(res.venueOrderId, { contract: ticket.contract, side: ticket.side }).catch(() => undefined)
+        if (u !== undefined) {
+          const filled = u ? u.filledContracts : res.filledContracts
+          const avgFillC = u?.avgFillC ?? res.avgFillC
+          this.update(ticket, { status: filled > 0 ? 'partial' : 'cancelled', venueOrderId: null, filledContracts: filled, avgFillC, feeUsd: u?.feeUsd ?? res.feeUsd, costUsd: filledCost(filled, avgFillC, d.limitPriceC) })
+        }
       } catch (err) { this.log(bot.id, bot.name, signal.title, 'cancel_failed', (err as Error).message) }
     }
     const filled = res.filledContracts < d.contracts ? ` (${res.filledContracts} filled)` : ''
     const what = `${d.side.toUpperCase()} ${d.contracts} @ ${res.avgFillC ?? d.limitPriceC}c on ${d.venue}${d.venue === 'paper' ? ` (priced off ${d.priceSource})` : ''}${filled}`
-    this.log(bot.id, bot.name, signal.title, res.ok ? res.status : 'rejected', res.error ? `${what}: ${res.error}` : what)
+    const because = takeWords(ticket)[0]
+    this.log(bot.id, bot.name, signal.title, res.ok ? res.status : 'rejected', res.error ? `${what}: ${res.error}` : because ? `${what}. ${because}` : what)
     this.emit('ticket', ticket)
   }
 
@@ -1368,11 +1447,11 @@ export class Supervisor extends EventEmitter {
   private async reconcile(): Promise<void> {
     // Every open trade, however old, so a week away still ends with each
     // settlement recorded. The list is in memory; only open ones reach a venue.
-    for (const t of ledger.tickets(3650)) {
-      // A fill under one contract was once settled with no result (fixed
-      // 2026-11-24); those are graded again here, from Kalshi's own result.
-      const ungraded = t.status === 'settled' && t.filledContracts > 0 && t.avgFillC !== null
-      if (t.pnlUsd !== null || !(['resting', 'partial', 'filled'].includes(t.status) || ungraded)) continue
+    // A fill under one contract was once settled with no result (fixed
+    // 2026-11-24); those are graded again here, from Kalshi's own result.
+    const due = ledger.tickets(3650).filter((t) => t.pnlUsd === null && (['resting', 'partial', 'filled'].includes(t.status) || (t.status === 'settled' && t.filledContracts > 0 && t.avgFillC !== null)))
+    const settled = await this.kalshiSettlements(due)
+    for (const t of due) {
       const venue = this.venues[t.venue]
       try {
         if (t.comboAccept && t.status === 'resting') { await this.resolveCombo(t); continue }
@@ -1391,15 +1470,26 @@ export class Supervisor extends EventEmitter {
           const bot = settingsStore.bots().find((b) => b.id === t.botId)
           if (t.status === 'resting' && bot && Date.now() - t.createdAt > ((t.restS ?? bot.guards.autoCancelS) + 30) * 1000) {
             await venue.cancel(t.venueOrderId, t.contract)
-            this.update(t, { status: t.filledContracts > 0 ? 'partial' : 'cancelled', costUsd: filledCost(t.filledContracts, t.avgFillC, t.limitPriceC) })
+            // Its final fills after the cancel, as the kill switch reads them:
+            // one that landed between the read above and the cancel counts.
+            // A read that fails leaves it resting under its id, so the next pass
+            // reads it again; one that does not list it keeps the count above.
+            let after: Awaited<ReturnType<typeof venue.status>>
+            try { after = await venue.status(t.venueOrderId, { contract: t.contract, side: t.side }) } catch { continue }
+            const filled = after ? after.filledContracts : t.filledContracts
+            const avgFillC = after?.avgFillC ?? t.avgFillC
+            this.update(t, { status: filled > 0 ? 'partial' : 'cancelled', filledContracts: filled, avgFillC, feeUsd: after?.feeUsd ?? t.feeUsd, costUsd: filledCost(filled, avgFillC, t.limitPriceC) })
             continue
           }
         }
         if (t.filledContracts > 0 && t.avgFillC !== null) {
           const source = this.venues[t.venue === 'paper' ? t.priceSource : t.venue]
-          // A fair price settlement is read only once yes or no is not there.
-          const yesNo = source.settlement ? await source.settlement(t.contract, t.side) : null
-          const result = yesNo ?? (source.settlementValue ? await source.settlementValue(t.contract) : null)
+          // A Kalshi market came back in the batch read; anything else is read
+          // alone. A fair price settlement is read only once yes or no is not there.
+          const result = settled.has(t.contract) ? settled.get(t.contract)! : await (async () => {
+            const yesNo = source.settlement ? await source.settlement(t.contract, t.side) : null
+            return yesNo ?? (source.settlementValue ? await source.settlementValue(t.contract) : null)
+          })()
           if (result !== null) {
             if (typeof result === 'number') this.log(t.botId, t.botName, t.title, 'settled_fair', `Kalshi settled this at a fair price, ${Math.round(result * 1000) / 10}c a YES, not yes or no (a player who never took the court)`)
             let ex = t.exit ?? null
@@ -1426,6 +1516,20 @@ export class Supervisor extends EventEmitter {
         this.log(t.botId, t.botName, t.title, 'reconcile_failed', (err as Error).message.slice(0, 160))
       }
     }
+  }
+
+  // Every open Kalshi-priced ticket's settlement, 100 markets a read. A failed
+  // read leaves its markets out, so they are read one at a time as before.
+  private async kalshiSettlements(due: Ticket[]): Promise<Map<string, 'yes' | 'no' | number | null>> {
+    const kalshi = this.venues.kalshi as KalshiVenue
+    const tickers = [...new Set(due.filter((t) => t.filledContracts > 0 && t.avgFillC !== null && (t.venue === 'paper' ? t.priceSource : t.venue) === 'kalshi').map((t) => t.contract))]
+    const out = new Map<string, 'yes' | 'no' | number | null>()
+    for (let i = 0; i < tickers.length; i += 100) {
+      try {
+        for (const [k, v] of await kalshi.settlements(tickers.slice(i, i + 100))) out.set(k, v)
+      } catch { /* read alone below */ }
+    }
+    return out
   }
 
   // ── Exits ────────────────────────────────────────────────────────────
@@ -1547,7 +1651,7 @@ export class Supervisor extends EventEmitter {
     const unmapped = skipped.length
     const reasons = new Map<string, number>()
     for (const k of skipped) {
-      const r = k.outcome === 'unmapped' ? k.why.split(': ').pop()!.replace(/ for .*| within .*/, '') : k.outcome === 'no_price' ? 'no live price on a leg' : k.outcome === 'rules' ? 'a leg past our rules' : 'not priced on our chances'
+      const r = k.outcome === 'unpriced' && k.fault ? `not priced: ${k.fault}` : k.outcome === 'unmapped' ? k.why.split(': ').pop()!.replace(/ for .*| within .*/, '') : k.outcome === 'no_price' ? 'no live price on a leg' : k.outcome === 'rules' ? 'a leg past our rules' : 'not priced on our chances'
       reasons.set(r, (reasons.get(r) ?? 0) + 1)
       const legs = k.legs ?? k.slip.legs.map((l) => ({ contract: '', side: l.side, title: `${l.player} ${l.side.toLowerCase()} ${l.line} ${l.stat}`, ourP: l.pSide }))
       missed.combo(bot.id, k.slip.key, { legs, chance: k.slip.chance }, k.outcome, k.why)
@@ -1782,7 +1886,9 @@ export class Supervisor extends EventEmitter {
       let last = -1
       for (let i = 0; i < 12; i++) {
         await new Promise((r) => setTimeout(r, 1000))
-        rows = await kalshi.fillsSince(market, acceptedAt)
+        // One failed read is not "no fill": keep the last rows and read again,
+        // so an accepted combo always ends as a ticket (2026-12-24 review).
+        try { rows = await kalshi.fillsSince(market, acceptedAt) } catch { continue }
         const n = rows.reduce((s, f) => s + f.contracts, 0)
         if (n >= contracts || (n > 0 && n === last)) break
         last = n
@@ -2168,10 +2274,24 @@ export class Supervisor extends EventEmitter {
 
   // ── Bookkeeping ──────────────────────────────────────────────────────
 
+  // The Kalshi book on the signal's side as the bot saw it: the requote's read
+  // when it had one, else the price stream's top, else nothing (no book is
+  // read only for the candidate log).
+  private seenBook(s: Signal): SeenBook | null {
+    const q = s.quotes.find((x) => x.venue === 'kalshi')
+    if (!q) return null
+    const c = (x: number | null | undefined): number | null => (x == null ? null : Math.round(x * 1000) / 10)
+    if (s.bookReadAt != null) return { askC: c(q.ask), askSize: q.askSize, bidC: c(q.bid), bidSize: null, at: s.bookReadAt }
+    const live = this.streamQuote(q.contract, q.side)
+    return live ? { askC: c(live.ask), askSize: live.askSize, bidC: c(live.bid), bidSize: null, at: Date.now() } : null
+  }
+
   private skip(bot: BotSettings, s: Signal, gate: string, detail: string): void {
     // Every skip, of any gate, goes to the missed plays record with the play
     // as it looked, so a night's skips can be graded against how they ended.
     missed.note(bot.id, s, gate, detail)
+    // And every NBA one to the candidate log, with the book (2026-12-21).
+    if (s.sport === 'NBA') candidates.note(bot, s, gate, this.seenBook(s))
     // A gate that only restates the bot's settings is shown on the Board and
     // kept out of the ledger (it was 96% of it).
     if (SETTINGS_GATES.has(gate)) return
@@ -2205,4 +2325,14 @@ function tally(refused: { source: string; reason: string }[]): SupervisorState['
     else m.set(k, { ...r, count: 1 })
   }
   return [...m.values()].sort((a, b) => b.count - a.count)
+}
+
+// The player and stat line already bought, among these tickers, for a prop
+// on the same player's stat (its Kalshi ladder), or null (guards.onePerPlayerStat).
+export function playerStatBought(signal: Signal, held: readonly string[]): string | null {
+  if (signal.lane !== 'PROP') return null
+  const mine = signal.quotes.find((q) => q.venue === 'kalshi')?.contract
+  if (!mine) return null
+  const prefix = ladderPrefix(mine)
+  return held.find((c) => c.startsWith(prefix)) ?? null
 }

@@ -57,7 +57,7 @@ export const TOUR: TourStep[] = [
   {
     screen: 'Maker', view: 'Combo maker', target: 'nav-Maker',
     title: 'Combo maker',
-    text: 'Answers other traders\' combo requests on Kalshi with real quotes from your account, inside the caps you set. It is off until you switch it on and confirm, and it says why each request went unquoted.'
+    text: 'Answers other traders\' combo requests on Kalshi with real quotes from your account, inside the caps you set. You choose which combos it answers, now including parlays all on one game, and the price and limits for each. It is off until you switch it on and confirm, and it says why each request went unquoted.'
   },
   {
     screen: 'Settings', view: 'Preferences', target: 'advanced-screens',

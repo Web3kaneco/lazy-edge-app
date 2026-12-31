@@ -91,3 +91,38 @@ export function leAtRung(row: NflPropRow, floor: number): number | null {
   if (row.line !== null && row.atLine !== null && Math.abs(row.line - floor) < 1e-9) return row.atLine
   return ladderAt(row.pts, floor)
 }
+
+// Every NBA prop line in /v1/nba/props for a game still to tip, with our chance
+// of the over. Where the feed sends its whole ladder ({stat}_rungs) each rung
+// is a line. Before the tip it sends none, only one line a stat with the
+// simulation's chance ({stat}_sim_p_over) and Kalshi's market for it, and that
+// is the line (2026-12-31: reading the ladder alone, the tracker had not
+// written one NBA row). A line priced off another venue is left out, since the
+// row's price is Kalshi's.
+export interface NbaPropLine { game: string; startsAt: number | null; player: string; stat: string; line: number; ticker: string; le: number | null; src: string | null; median: number | null }
+// The points line carries no prefix on the feed; the others do.
+const NBA_LINE_STATS = [['pts', ''], ['reb', 'reb_'], ['ast', 'ast_'], ['3pm', '3pm_']] as const
+export function nbaPropLines(body: unknown, now: number): NbaPropLine[] {
+  const out: NbaPropLine[] = []
+  const chance = (v: unknown): number | null => { const p = num(v); return p !== null && p >= 0 && p <= 1 ? p : null }
+  for (const g of Array.isArray(body) ? body as any[] : []) {
+    const tip = g?.tip_time ? Date.parse(String(g.tip_time)) : NaN
+    if (!g?.game_id || g.is_pregame === false || (Number.isFinite(tip) && tip <= now)) continue
+    for (const p of Array.isArray(g.players) ? g.players : []) {
+      const player = String(p?.player_name ?? '').trim()
+      if (!player || /\bOUT\b|INACTIVE/i.test(String(p.availability ?? ''))) continue
+      for (const [stat, pre] of NBA_LINE_STATS) {
+        const row = { game: String(g.game_id), startsAt: Number.isFinite(tip) ? tip : null, player, stat }
+        const rungs = (Array.isArray(p[`${stat}_rungs`]) ? p[`${stat}_rungs`] as any[] : []).filter((r) => num(r?.line) !== null && typeof r?.ticker === 'string' && r.ticker.startsWith('KX'))
+        if (rungs.length) {
+          for (const r of rungs) out.push({ ...row, line: num(r.line)!, ticker: r.ticker, le: chance(r.p_over), src: p[`${stat}_chance_source`] ? String(p[`${stat}_chance_source`]) : 'sim_runs', median: num(p[`${stat}_projected_median`]) })
+          continue
+        }
+        const line = num(p[`${pre}market_line`]), ticker = p[`${stat}_market_id`]
+        if (line === null || typeof ticker !== 'string' || !ticker.startsWith('KX') || String(p[`${stat}_venue`] ?? '').toLowerCase() !== 'kalshi') continue
+        out.push({ ...row, line, ticker, le: chance(p[`${stat}_sim_p_over`]), src: 'sim_main_line', median: num(p[`${stat}_sim_p50`]) })
+      }
+    }
+  }
+  return out
+}

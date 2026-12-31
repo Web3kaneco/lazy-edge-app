@@ -64,12 +64,17 @@ export function propAges(signals: { lane?: string; sport?: string; phase?: strin
 // Plays priced off a box score 30 seconds or more old lost 15% while fresher
 // ones won (nightly, all nights to 4 Dec), and in game props slipped to -1.4%
 // in the week to 6 Dec. A prop is traded only on a live sim (c2) chance at
-// most 60 seconds old, from a box line at most 30 seconds old; the fallback
+// most 75 seconds old (60 until 2026-12-23), from a box line at most 30 seconds old; the fallback
 // quarter formula, or a time the feed does not give, is refused.
 // The box limit went from 30s to 45s on 2026-12-12: on 12-11 the box
 // was under 30s in a third of live minutes, under 45s in 88%, and props passed
 // over at 30 to 40s old would have made about 11c a contract.
-export const FRESH = { maxPricedS: 60, maxBoxS: 45 } as const
+// The chance limit went from 60s to 75s on 2026-12-23: the API's live sim
+// refreshes about every 30s, but about every 61s in stoppages, so on 12-22
+// every chance refused for age was 61 to 74s old, the newest it had (its
+// backtests team's reply, and our candidate log); a usable number came a
+// median 11s later.
+export const FRESH = { maxPricedS: 75, maxBoxS: 45 } as const
 export function freshNumbers(prop: { liveModel?: string | null; pricedAt?: number | null; statsAt?: number | null } | undefined, now: number): { ok: true } | { ok: false; why: string } {
   if (!prop?.liveModel || prop.liveModel.toLowerCase() !== 'c2') return { ok: false, why: prop?.liveModel ? `priced by the ${prop.liveModel} fallback, not the live sim` : 'not priced by the live sim' }
   if (prop.pricedAt == null) return { ok: false, why: 'when the chance was worked out is not known' }

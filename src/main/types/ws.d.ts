@@ -8,7 +8,9 @@ declare module 'ws' {
     constructor(url: string, options?: { headers?: Record<string, string>; handshakeTimeout?: number; perMessageDeflate?: boolean })
     send(data: string): void
     close(): void
+    terminate(): void
     on(event: 'open', fn: () => void): this
+    on(event: 'ping', fn: () => void): this
     on(event: 'message', fn: (data: Buffer) => void): this
     on(event: 'error', fn: (err: Error) => void): this
     on(event: 'close', fn: (code: number, reason: Buffer) => void): this

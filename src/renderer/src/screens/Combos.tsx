@@ -40,7 +40,19 @@ const hitText = (k: KindCount): string => (k.legs ? `${k.hit} of ${k.legs} (${Ma
 // bought here or in Kalshi's app, leg by leg, with Lock in on the last leg and
 // a cash out priced by Kalshi's makers. Each order is your own press.
 type CashQuote = { contract: string; contracts: number; priceC: number; usd: number; feeUsd: number; expiresAt: number }
+// How much room the open combos take (2026-12-19: "open combos fill up the
+// app screen and have to scroll too far"): Compact is one line a combo, opened
+// with a click; Full is every leg and button; Hidden is the heading alone.
+const OPEN_VIEW_KEY = 'combos.openView'
+const OPEN_VIEWS = ['Compact', 'Full', 'Hidden'] as const
+type OpenView = (typeof OPEN_VIEWS)[number]
+const readOpenView = (): OpenView => { try { const v = localStorage.getItem(OPEN_VIEW_KEY); return v === 'Full' || v === 'Hidden' ? v : 'Compact' } catch { return 'Compact' } }
+// A leg's title without Kalshi's repeat in brackets.
+const shortLeg = (title: string): string => title.replace(/\s*\([^()]*\)\s*$/, '')
 function OpenCombosCard() {
+  const [view, setViewState] = useState<OpenView>(readOpenView)
+  const setView = (v: OpenView): void => { setViewState(v); try { localStorage.setItem(OPEN_VIEW_KEY, v) } catch { /* kept for this visit */ } }
+  const [opened, setOpened] = useState<Record<string, boolean>>({})
   const [list, setList] = useState<OpenCombo[] | null>(null)
   const [loading, setLoading] = useState(false)
   const [busy, setBusy] = useState<Record<string, string>>({})
@@ -63,22 +75,41 @@ function OpenCombosCard() {
   return (
     <div className="card" style={{ marginBottom: 14 }}>
       <div className="row" style={{ justifyContent: 'space-between' }}>
-        <b>Your open combos</b>
+        <b>Your open combos{list ? ` (${alive.length})` : ''}</b>
         <span className="row" style={{ gap: 8 }}>
-          <Tip text="Every combo you hold on Kalshi, bought here or in Kalshi's own app, read leg by leg. With one leg left, Lock in buys that leg's other side so you get the same back whichever way it goes. Cash out asks Kalshi's makers what they would pay for the combo now. Nothing happens until you press it." />
+          <Segments options={OPEN_VIEWS} value={view} onChange={setView} />
+          <Tip text="Every combo you hold on Kalshi, bought here or in Kalshi's own app, read leg by leg. With one leg left, Lock in buys that leg's other side so you get the same back whichever way it goes. Cash out asks Kalshi's makers what they would pay for the combo now. Nothing happens until you press it. Compact shows one line a combo; click a line to open it. Full shows every combo open. Hidden keeps only this heading." />
           <button className="btn" disabled={loading} onClick={() => void load()}>{loading ? 'Reading…' : 'Refresh'}</button>
         </span>
       </div>
-      {!list && <p className="small muted">Reading your combos on Kalshi…</p>}
+      {view !== 'Hidden' && !list && <p className="small muted">Reading your combos on Kalshi…</p>}
       {notes._ && <div className="note bad small">{notes._}</div>}
-      {list && !alive.length && <p className="small muted">{list.length} {list.length === 1 ? 'combo has' : 'combos have'} a leg that missed already.</p>}
-      {alive.map((c) => {
+      {view !== 'Hidden' && list && !alive.length && <p className="small muted">{list.length} {list.length === 1 ? 'combo has' : 'combos have'} a leg that missed already.</p>}
+      {view !== 'Hidden' && alive.map((c) => {
         const q = cash[c.contract]
         const b = busy[c.contract]
         const cost = c.costUsd ?? 0
+        const worth = c.worthC !== null ? (c.worthC / 100) * c.contracts : null
+        if (view === 'Compact' && !opened[c.contract]) {
+          return (
+            <div key={c.contract} className="small" role="button" title="Open this combo" onClick={() => setOpened((o) => ({ ...o, [c.contract]: true }))}
+              style={{ borderTop: '1px solid var(--line)', padding: '6px 0', cursor: 'pointer', display: 'flex', gap: 10, alignItems: 'baseline' }}>
+              <span className="muted">▸</span>
+              <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                <b>{c.contracts}×</b>{' '}
+                {c.legs.map((l, i) => <span key={l.contract} className={l.state === 'won' ? 'good' : l.state === 'lost' ? 'bad' : ''}>{i ? ' + ' : ''}{shortLeg(l.title)}</span>)}
+              </span>
+              <span className="muted mono" style={{ whiteSpace: 'nowrap' }}>{usd(cost)}{worth !== null && ` → ${usd(worth)}`}</span>
+              {c.status === 'won' && <span className="good" style={{ whiteSpace: 'nowrap' }}>all in</span>}
+              {c.status === 'alive' && c.lock && <span className="good" style={{ whiteSpace: 'nowrap' }}>lock in {money(c.lock.lockedUsd)}</span>}
+              {notes[c.contract] && <span className="warn" style={{ whiteSpace: 'nowrap' }}>note</span>}
+            </div>
+          )
+        }
         return (
           <div key={c.contract} style={{ borderTop: '1px solid var(--line)', marginTop: 10, paddingTop: 10 }}>
-            <div className="small"><b>{c.contracts} contracts</b><span className="muted"> · cost about {usd(cost)} · pays {usd(c.contracts)} if every leg hits{c.worthC !== null && ` · worth about ${usd((c.worthC / 100) * c.contracts)} now at Kalshi's prices`}</span></div>
+            {view === 'Compact' && <div className="small muted" role="button" style={{ cursor: 'pointer', marginBottom: 4 }} onClick={() => setOpened((o) => ({ ...o, [c.contract]: false }))}>▾ Close</div>}
+            <div className="small"><b>{c.contracts} contracts</b><span className="muted"> · cost about {usd(cost)} · pays {usd(c.contracts)} if every leg hits{worth !== null && ` · worth about ${usd(worth)} now at Kalshi's prices`}</span></div>
             {c.legs.map((l) => (
               <div key={l.contract} className="small" style={{ padding: '2px 0' }}>
                 <span className={l.state === 'won' ? 'good' : l.state === 'lost' ? 'bad' : ''}>{l.state === 'won' ? 'In: ' : l.state === 'lost' ? 'Out: ' : 'To play: '}</span>

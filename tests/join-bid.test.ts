@@ -23,17 +23,17 @@ const bot = (orderType: 'take' | 'join' = 'join') => {
 
 describe('bid under the ask first, then take (2026-12-12)', () => {
   it('bids a cent under an ask that passes and waits', () => {
-    const d = evaluate(pick(0.66, 63), bot(), DEFAULT_ACCOUNT, ctx())
+    const d = evaluate(pick(0.68, 63), bot(), DEFAULT_ACCOUNT, ctx())
     expect(d).toMatchObject({ kind: 'trade', limitPriceC: 62, rest: true, autoCancelS: 120, join: { askC: 63 } })
   })
   it('takes the ask once its bid on the play has waited', () => {
-    const d = evaluate(pick(0.66, 63), bot(), DEFAULT_ACCOUNT, ctx({ restedToday: 1, attemptsToday: 1, cancelledToday: 1 }))
+    const d = evaluate(pick(0.68, 63), bot(), DEFAULT_ACCOUNT, ctx({ restedToday: 1, attemptsToday: 1, cancelledToday: 1 }))
     expect(d).toMatchObject({ kind: 'trade', limitPriceC: 63 })
     expect(d.kind === 'trade' && d.rest).toBeFalsy()
   })
   it('never waits past the start, and takes when the start is too close', () => {
-    expect(evaluate(pick(0.66, 63, 90), bot(), DEFAULT_ACCOUNT, ctx())).toMatchObject({ kind: 'trade', limitPriceC: 62, autoCancelS: 90 })
-    const late = evaluate(pick(0.66, 63, 20), bot(), DEFAULT_ACCOUNT, ctx())
+    expect(evaluate(pick(0.68, 63, 90), bot(), DEFAULT_ACCOUNT, ctx())).toMatchObject({ kind: 'trade', limitPriceC: 62, autoCancelS: 90 })
+    const late = evaluate(pick(0.68, 63, 20), bot(), DEFAULT_ACCOUNT, ctx())
     expect(late).toMatchObject({ kind: 'trade', limitPriceC: 63 })
     expect(late.kind === 'trade' && late.rest).toBeFalsy()
   })
@@ -42,7 +42,7 @@ describe('bid under the ask first, then take (2026-12-12)', () => {
     expect(evaluate(pick(0.74, 63), bot(), DEFAULT_ACCOUNT, ctx())).toMatchObject({ kind: 'trade', limitPriceC: 62 })
   })
   it('leaves a take bot as it was', () => {
-    const d = evaluate(pick(0.66, 63), bot('take'), DEFAULT_ACCOUNT, ctx())
+    const d = evaluate(pick(0.68, 63), bot('take'), DEFAULT_ACCOUNT, ctx())
     expect(d).toMatchObject({ kind: 'trade', limitPriceC: 63 })
     expect(d.kind === 'trade' && d.join).toBeFalsy()
   })

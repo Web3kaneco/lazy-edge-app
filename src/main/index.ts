@@ -34,11 +34,15 @@ import { Supervisor } from './bots/supervisor'
 import { ComboPicker } from './combos/picker'
 import { OpenCombos } from './combos/open'
 import { ComboMaker } from './combos/maker'
+import { ComboHunter } from './combos/hunter'
+import { BuyerBook } from './combos/buyers'
 import { RequestLog } from './combos/requestLog'
 import { LineTracker } from './combos/lines'
 import { KalshiStream } from './data/kalshiStream'
 import { SpeedLane } from './speed/lane'
-import { readMakerSettings } from '@shared/maker'
+import { shortBuyer } from '@shared/buyers'
+import { makerLoosened, oneGameWords, readMakerSettings } from '@shared/maker'
+import { readHunterSettings } from '@shared/hunter'
 import { rewardMonths } from '@shared/venuerecord'
 import { readSpeedSettings } from '@shared/speed'
 import { NOVIG_WEB, RELEASES_URL, SUPPORT_EMAIL } from './config'
@@ -68,8 +72,10 @@ let desk: Desk
 let picker: ComboPicker
 let openCombos: OpenCombos
 let maker: ComboMaker | undefined
+let hunter: ComboHunter | undefined
 let speed: SpeedLane | undefined
 let requestLog: RequestLog | undefined
+let buyerBook: BuyerBook | undefined
 let lineTracker: LineTracker | undefined
 
 if (!app.requestSingleInstanceLock()) app.quit()
@@ -703,17 +709,46 @@ function registerIpc(): void {
   handle('maker:start', () => {
     terms.require()
     const s = maker!.settings()
-    confirmNative('Quote combos live?', `The app answers other traders' combo requests from your Kalshi account and confirms taken quotes by itself: ${s.marginC}c margin, at most $${s.maxFillUsd} a fill, $${s.maxOpenUsd} open, $${s.maxGameUsd} a game.`, 'Quote live')
+    confirmNative('Quote combos live?', `The app answers other traders' combo requests from your Kalshi account and confirms taken quotes by itself: ${s.marginC}c margin, at most $${s.maxFillUsd} a fill, $${s.maxOpenUsd} open, $${s.maxGameUsd} a game.${s.oneGame ? ` One game parlays, on limits of their own: ${oneGameWords(s)}.` : ''}`, 'Quote live')
     return maker!.start()
   })
   handle('maker:stop', () => maker!.stop())
-  handle('maker:saveSettings', (v: unknown) => {
-    const was = maker!.settings()
-    const next = readMakerSettings(v)
-    if (next.maxFillUsd > was.maxFillUsd || next.maxOpenUsd > was.maxOpenUsd || next.maxGameUsd > was.maxGameUsd || Math.min(next.marginC, ...next.testMarginsC) < Math.min(was.marginC, ...was.testMarginsC) || next.extraPerLegC < was.extraPerLegC || next.minLegs < was.minLegs || (next.sameGamePairs && !was.sameGamePairs) || (next.differentGames && !was.differentGames) || (next.bigParlays && !was.bigParlays) || next.bigMaxLegs > was.bigMaxLegs || next.bigMarginPct < was.bigMarginPct) {
-      confirmNative('Loosen the maker\'s limits?', `$${next.maxFillUsd} a fill, $${next.maxOpenUsd} open, $${next.maxGameUsd} a game, ${next.testMarginsC.length ? `test margins ${next.testMarginsC.join(', ')}c` : `${next.marginC}c margin`} after the fee, plus ${next.extraPerLegC}c a leg past two.`, 'Save')
+  // Novig's combo requests: their own switch, off at every start (2026-12-21).
+  handle('maker:startNovig', () => {
+    terms.require()
+    const s = maker!.settings()
+    confirmNative('Quote Novig combos live?', `The app answers Novig traders' parlay requests from the bots' Novig subaccount, priced off Kalshi's books, and confirms taken quotes by itself inside Novig's 1 second window: ${s.marginC}c kept, no Novig fee, at most $${s.maxFillUsd} at risk a fill, $${s.maxOpenUsd} open across Kalshi and Novig, $${s.maxGameUsd} a game. Novig's smallest stake is $10, so a long parlay can risk more than its stake.`, 'Quote live')
+    return maker!.startNovig()
+  })
+  handle('maker:stopNovig', () => maker!.stopNovig())
+  // The combo hunter: off at every start, on only by the trader's switch.
+  handle('hunter:state', () => hunter!.state())
+  handle('hunter:start', () => {
+    terms.require()
+    const s = hunter!.settings()
+    confirmNative('Hunt combos live?', `The app asks Kalshi's makers for prices on game line combos and buys one by itself when our chance beats the price by ${s.minGapC}c after the fee: at most $${s.maxComboUsd} a combo, $${s.maxDayUsd} and ${s.maxCombosDay} combos a day.`, 'Hunt live')
+    return hunter!.start()
+  })
+  handle('hunter:stop', () => hunter!.stop())
+  handle('hunter:saveSettings', (v: unknown) => {
+    const was = hunter!.settings()
+    const next = readHunterSettings(v)
+    if (next.maxComboUsd > was.maxComboUsd || next.maxDayUsd > was.maxDayUsd || next.maxCombosDay > was.maxCombosDay || next.minGapC < was.minGapC || next.maxLegs > was.maxLegs) {
+      confirmNative('Loosen the hunter\'s limits?', `$${next.maxComboUsd} a combo, $${next.maxDayUsd} and ${next.maxCombosDay} combos a day, ${next.minGapC}c under our chance after the fee, up to ${next.maxLegs} legs.`, 'Save')
     }
-    maker!.saveSettings(next)
+    return hunter!.saveSettings(next)
+  })
+  handle('maker:markBuyer', (id: unknown, how: unknown) => {
+    if (typeof id !== 'string' || (how !== 'block' && how !== 'allow' && how !== 'rules')) throw new Error('Pick a buyer to block or allow.')
+    const unblock = how === 'rules' && maker!.state().buyers?.blocked.includes(id)
+    if (how === 'allow' || unblock) confirmNative(how === 'allow' ? 'Sell to this buyer?' : 'Unblock this buyer?', how === 'allow' ? `Buyer ${shortBuyer(id)} is quoted even when your sharps list or repeat limit would skip them.` : `Buyer ${shortBuyer(id)} is quoted again when your other rules allow it.`, how === 'allow' ? 'Allow' : 'Unblock')
+    return maker!.markBuyer(id, how)
+  })
+  handle('maker:saveSettings', async (v: unknown) => {
+    const next = readMakerSettings(v)
+    const looser = makerLoosened(maker!.settings(), next)
+    if (looser.length) confirmNative('Loosen the maker\'s limits?', `This lets the maker risk more or answer more: ${looser.join('; ')}.${maker!.state().on ? ' The maker is on, so it holds at once.' : ''}`, 'Save')
+    await maker!.saveSettings(next)
     return maker!.state()
   })
   // The speed lane: the tracker reads; the lane buys only once switched on.
@@ -820,6 +855,8 @@ app.whenReady().then(async () => {
   // After the starters, so a starter update cannot turn threes back on.
   const threes = settingsStore.migrateThrees()
   if (threes.length) note(null, `Threes made props are new. So no bot starts trading them unasked, threes over and under are switched off on all ${threes.length} bots; untick them under Prop sides switched off on a bot that should trade threes.`)
+  // The second half unders paper test (2026-12-24), added once.
+  for (const name of settingsStore.seedTestBots()) note(null, `${name} is new: a paper bot for a test with the API's backtests team, no real money. It is on; switch it off on the Bots screen if you do not want it.`)
   try {
     await vault.init()
   } catch (err) {
@@ -836,6 +873,7 @@ app.whenReady().then(async () => {
   const stream = new KalshiStream(() => supervisor.venues.kalshi as KalshiVenue)
   supervisor.setStream(stream)
   maker = new ComboMaker(supervisor, picker, stream, () => send('maker', maker!.state()))
+  hunter = new ComboHunter(supervisor, picker)
   // The speed lane's tracker runs whenever there is a Kalshi key; its buys
   // only by the trader's switch.
   let speedSentAt = 0
@@ -847,6 +885,10 @@ app.whenReady().then(async () => {
   speed.startTracking()
   // Every NFL and NBA combo request, written down for grading after the games.
   requestLog = new RequestLog(stream, () => supervisor.venues.kalshi as KalshiVenue)
+  buyerBook = new BuyerBook(() => supervisor.venues.kalshi as KalshiVenue)
+  requestLog.onRequest = (r) => buyerBook!.saw(r)
+  maker.buyers = buyerBook
+  buyerBook.start()
   requestLog.start()
   picker.crowdOf = (legs) => requestLog?.crowd(legs) ?? null
   // Every prop line before the games, for scripts/lines.cjs to grade.
@@ -941,10 +983,12 @@ app.whenReady().then(async () => {
 // it the same way.
 function shutdown(): Promise<unknown> {
   supervisor?.stop()
+  buyerBook?.stop()
   requestLog?.stop()
   lineTracker?.stop()
+  hunter?.stop('the app closed')
   // Quotes left on Kalshi could be taken with nobody here to confirm them.
-  const done = maker ? maker.stop('the app closed').catch(() => undefined) : Promise.resolve()
+  const done = maker ? Promise.all([maker.stop('the app closed'), maker.stopNovig('the app closed')]).catch(() => undefined) : Promise.resolve()
   return Promise.race([done, new Promise((r) => setTimeout(r, 4000))])
 }
 

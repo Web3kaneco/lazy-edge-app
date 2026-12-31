@@ -249,7 +249,7 @@ export const STARTERS: Starter[] = [
   {
     key: 'nba-pick-live',
     name: 'NBA Pick In Game',
-    summary: 'In game NBA moneylines on the team our number has winning at 70% or more, even when the price is above our chance, up to 92c. A flat amount a trade, held to settlement. Our picks have won more often than we said on graded games, which is not yet proof.',
+    summary: 'In game NBA moneylines on the team our number has winning at 70% or more, at any price under our chance that still pays after the fee, up to 92c. A flat amount a trade, held to settlement. Our picks have won more often than we said on graded games, which is not yet proof.',
     build: make('nba-pick-live', 'NBA Pick In Game', (b) => {
       b.market.sports = ['NBA']
       b.market.lanes = ['MONEYLINE']

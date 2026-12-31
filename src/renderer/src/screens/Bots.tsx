@@ -2,7 +2,7 @@ import { phaseName } from '@shared/gatewords'
 import { useEffect, useMemo, useState } from 'react'
 import { defaultBot } from '@shared/ruleset'
 import { limitsSummary } from '@shared/limits'
-import { BotSettings as BotSettingsDoc, Lane, Phase, PropSide, ProviderId, Quarter, Sport, TradeableLabel, type AccountSettings, type BotSettings } from '@shared/schema'
+import { BotSettings as BotSettingsDoc, Lane, NBA_PROP_SIDES, NFL_PROP_SIDES, Phase, PropSide, ProviderId, Quarter, Sport, TradeableLabel, type AccountSettings, type BotSettings } from '@shared/schema'
 import { auditBots, type Finding } from '@shared/audit'
 import { botSentence } from '@shared/sentence'
 import { botVenues, liveProblem, REAL_VENUES, VENUE_NAMES, type RealVenue } from '@shared/venues'
@@ -30,6 +30,9 @@ function settingCount(b: BotSettings): number {
   walk(b, '')
   return n
 }
+
+// Only the prop stats of the sports the bot trades; the others keep their setting.
+const propSidesShown = (sports: readonly string[]): PropSide[] => PropSide.options.filter((o) => (sports.includes('NBA') && (NBA_PROP_SIDES as readonly string[]).includes(o)) || (sports.includes('NFL') && (NFL_PROP_SIDES as readonly string[]).includes(o)))
 
 export function Bots({ advancedOpen = false }: { advancedOpen?: boolean }) {
   const [bots, setBots] = useState<BotSettings[]>([])
@@ -213,8 +216,8 @@ export function Bots({ advancedOpen = false }: { advancedOpen?: boolean }) {
               {edit.market.lanes.includes('PROP') && (
                 <Field label="Prop sides switched off" tip={`${tip('Prop sides switched off')} Across 503 graded props to 23 November, rebound unders hit 54% where we said 70% and lost $101 over 83, while rebound overs made $34 over 80.`} hint={edit.market.propSidesOff.length === 0
                   ? 'None: every stat and side is bought.'
-                  : `Never buys ${edit.market.propSidesOff.join(', ')}.`}>
-                  <Chips options={PropSide.options} value={edit.market.propSidesOff} onChange={(v) => set((b) => { b.market.propSidesOff = PropSide.options.filter((o) => v.includes(o)) })} />
+                  : `Never buys ${edit.market.propSidesOff.filter((o) => propSidesShown(edit.market.sports).includes(o)).join(', ') || 'a side of a sport this bot does not trade'}.`}>
+                  <Chips options={propSidesShown(edit.market.sports)} value={edit.market.propSidesOff} onChange={(v) => set((b) => { const shown = propSidesShown(b.market.sports); b.market.propSidesOff = PropSide.options.filter((o) => (shown.includes(o) ? v.includes(o) : b.market.propSidesOff.includes(o))) })} />
                 </Field>
               )}
               {edit.market.lanes.includes('PROP') && (
@@ -324,7 +327,7 @@ export function Bots({ advancedOpen = false }: { advancedOpen?: boolean }) {
               </>}
               {edit.entry.basis === 'pick' && (
                 <Field label="Our chance above the price" tip={tip('Our chance above the price')} hint={edit.entry.pickGapPp === null
-                  ? 'Off: the price may be above our chance, up to the top of the band.'
+                  ? 'Off: any price under our chance that still pays after the fee, up to the top of the band.'
                   : `Buys only when our chance is at least ${edit.entry.pickGapPp} points above the price.`}>
                   <input type="number" min={0} max={50} step={0.5} placeholder="off" value={edit.entry.pickGapPp ?? ''}
                     onChange={(e) => set((b) => { const v = e.target.value === '' ? null : Number(e.target.value); b.entry.pickGapPp = v === null || !Number.isFinite(v) ? null : Math.min(50, Math.max(0, v)) })} />
@@ -386,6 +389,17 @@ export function Bots({ advancedOpen = false }: { advancedOpen?: boolean }) {
                     <input type="number" min={0} max={20} step={1} placeholder="off" value={edit.entry.astUnderRoomOff?.[1] ?? ''} style={{ width: 70 }}
                       onChange={(e) => set((b) => { const v = e.target.value === '' ? null : Math.round(Number(e.target.value)); b.entry.astUnderRoomOff = v === null || !Number.isFinite(v) ? null : [Math.min(b.entry.astUnderRoomOff?.[0] ?? v, Math.min(20, Math.max(0, v))), Math.min(20, Math.max(0, v))] })} />
                     <span className="muted">assists to spare</span>
+                  </div>
+                </Field>
+              )}
+              {edit.market.sports.includes('NBA') && edit.market.phase !== 'pregame' && (edit.market.lanes.includes('SPREAD') || edit.market.lanes.includes('PROP')) && (
+                <Field label="Close 4th quarter skip" tip="NBA in game spreads and prop unders are skipped in the 4th quarter or overtime while the game is within this many points. Over 1,524 in game spread buys, the 4th quarter within 6 lost 15.9c a contract (98 buys) while wider 4th quarters made 7.3c; prop unders late in close games lost 5.9c against 8.8c in wide ones. Overs and moneylines are not affected. Empty skips none." hint={edit.entry.closeQ4Within === null
+                  ? 'Off: spreads and prop unders in any 4th quarter.'
+                  : `Skips NBA spreads and prop unders in a 4th quarter within ${edit.entry.closeQ4Within} points.`}>
+                  <div className="row">
+                    <input type="number" min={1} max={30} step={1} placeholder="off" value={edit.entry.closeQ4Within ?? ''} style={{ width: 70 }}
+                      onChange={(e) => set((b) => { const v = e.target.value === '' ? null : Math.round(Number(e.target.value)); b.entry.closeQ4Within = v === null || !Number.isFinite(v) ? null : Math.min(30, Math.max(1, v)) })} />
+                    <span className="muted">points or closer</span>
                   </div>
                 </Field>
               )}
@@ -473,6 +487,12 @@ export function Bots({ advancedOpen = false }: { advancedOpen?: boolean }) {
               <NumberField label="Maximum contracts per trade" tip={tip('Maximum contracts per trade')} value={edit.size.maxContracts} measured={M.size.maxContracts} onChange={(v) => set((b) => { b.size.maxContracts = v })} />
               <NumberField label="Maximum share of equity per game" tip={tip('Maximum share of equity per game')} step={0.05} min={0} max={1} value={edit.size.maxGameEquityPct} measured={M.size.maxGameEquityPct} why="Keeps one game from piling up too many contracts." onChange={(v) => set((b) => { b.size.maxGameEquityPct = v })} />
             </div>
+            {edit.size.sizing === 'flat' && (
+              <div className="row wrap" style={{ marginTop: 10, gap: 24 }}>
+                <Toggle on={edit.size.doubleOnTrends} onChange={(v) => set((b) => { b.size.doubleOnTrends = v })} label={<>Double on proven trends<Tip text="A trend is a kind of play: a prop by its stat, over or under and quarter, or a game line by lane and quarter. It is proven once 30 or more settled trades of that kind over 10 or more games, paper and live, made money by at least one standard error, each game counted once since trades on one game win or lose together. A play of a proven trend is bought at twice the maximum per trade, one doubled play a game; everything else stays at the maximum per trade. Every limit still applies." /></>} />
+                <span className="hint">{edit.size.doubleOnTrends ? `$${edit.size.maxTradeUsd * 2} on a proven trend, $${edit.size.maxTradeUsd} on everything else.` : `$${edit.size.maxTradeUsd} on every trade.`}</span>
+              </div>
+            )}
             {(() => {
               const note = flatRiskNote(edit, botRisk(tickets.filter((t) => t.botId === edit.id)))
               return note && (

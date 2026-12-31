@@ -9,6 +9,7 @@ import { AccountSettings, BotSettings } from '@shared/schema'
 import { STARTERS, starterOf, starterUpdate, starterVersion, withStarter, withStarterUpdate } from '@shared/starters'
 import { plainIssues } from '@shared/fields'
 import { botProblems, notSaved } from '@shared/validate'
+import { secondHalfUnders } from '@shared/testbots'
 
 const root = (): string => join(app.getPath('userData'), 'settings')
 const botsDir = (): string => join(root(), 'bots')
@@ -97,6 +98,24 @@ export const settingsStore = {
     }
     writeFileSync(marker, new Date().toISOString())
     return changed
+  },
+
+  // Paper test bots (shared/testbots.ts), each added once and switched on. A
+  // marker file says it was added, so one the user deletes stays deleted and
+  // one the user changes keeps the changes. Returns the names added.
+  seedTestBots(): string[] {
+    const added: string[] = []
+    for (const [marker, build] of [['second-half-unders.done', secondHalfUnders]] as const) {
+      const path = join(root(), marker)
+      if (existsSync(path)) continue
+      const b = build()
+      if (!settingsStore.bots().some((x) => x.id === b.id)) {
+        atomicWrite(join(botsDir(), `${safeId(b.id)}.json`), b)
+        added.push(b.name)
+      }
+      writeFileSync(path, new Date().toISOString())
+    }
+    return added
   },
 
   saveAccount(input: unknown): AccountSettings {

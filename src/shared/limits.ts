@@ -61,7 +61,7 @@ export function limitsSummary(bot: BotSettings, account: AccountSettings): Limit
 
 // The gates that hold a play back for a money or pace limit, rather than
 // because the play itself failed. The Dashboard counts these each day.
-export const LIMIT_GATES = ['account_exposure', 'max_trades_today', 'game_cap', 'bot_drawdown', 'account_drawdown'] as const
+export const LIMIT_GATES = ['account_exposure', 'max_trades_today', 'game_cap', 'account_game_cap', 'bot_drawdown', 'account_drawdown'] as const
 export type LimitGate = (typeof LIMIT_GATES)[number]
 export const isLimitGate = (gate: string): gate is LimitGate => (LIMIT_GATES as readonly string[]).includes(gate)
 
@@ -80,6 +80,8 @@ export function heldNote(h: HeldBack, account: AccountSettings, bot?: BotSetting
       return `${h.botName} reached its ${bot ? `${bot.guards.maxTradesPerDay} trade ` : ''}daily limit and passed ${plays(h.plays)} after it. Maximum trades per day is in the bot's Guards.`
     case 'game_cap':
       return `${h.botName} passed ${plays(h.plays)} because the game already held its share of the account. Maximum share of equity per game is in the bot's Size settings.`
+    case 'account_game_cap':
+      return `${h.botName} passed ${plays(h.plays)} because your live bots together already held ${Math.round(account.accountMaxGamePct * 100)}% of the account on that game. Most of the account on one game is on the Account screen.`
     case 'bot_drawdown':
       return `${h.botName} hit its ${bot ? `${money(bot.guards.maxDailyDrawdownUsd)} ` : ''}daily loss stop and sat out ${plays(h.plays)}. It starts again at ${START_TEXT}.`
     case 'account_drawdown':

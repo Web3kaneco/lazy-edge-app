@@ -25,6 +25,8 @@ export interface NightTicket extends SettledLike {
   error: string | null
   audit?: string[]
   updatedAt?: number
+  // Contracts the bot asked for; filledContracts is what the book gave.
+  contracts?: number
 }
 export interface NightSkip { at: number; botId: string; gate: string; detail: string }
 export interface NightNote { at: number; botId: string | null; text: string }
@@ -59,6 +61,46 @@ const row = (cells: (string | number)[]): string => `| ${cells.join(' | ')} |`
 const table = (head: string[], rows: (string | number)[][]): string[] =>
   rows.length ? [row(head), row(head.map(() => '---')), ...rows.map(row)] : ['Nothing to show.']
 const expectedUsd = (t: NightTicket): number => (t.evCents * t.filledContracts) / 100
+
+// Small wins and partial fills, live (2026-12-20: "not opposed to free
+// money but track misses on those and break down the trade size on low
+// profit items and w/l"). A trade that pays well under a dollar needs many
+// wins to cover one miss, so the record is set against what a miss costs.
+// A partial fill is a trade the book gave under half of what the bot asked.
+const winPaysUsd = (t: NightTicket): number => (t.filledContracts * (100 - price(t))) / 100
+const stakeUsd = (t: NightTicket): number => (t.filledContracts * price(t)) / 100
+const isPartial = (t: NightTicket): boolean => t.contracts !== undefined && t.filledContracts < t.contracts / 2
+const winPaysBand = (t: NightTicket): string => { const w = winPaysUsd(t); return w < 0.5 ? 'a. under $0.50' : w < 1 ? 'b. $0.50 to $1' : w < 2 ? 'c. $1 to $2' : 'd. $2 and up' }
+const priceBand = (t: NightTicket): string => { const p = price(t); return p < 70 ? 'a. under 70c' : p < 80 ? 'b. 70 to 79c' : p < 90 ? 'c. 80 to 89c' : 'd. 90c and up' }
+function smallWinsRows(ts: NightTicket[], band: (t: NightTicket) => string, isTonight: (t: NightTicket) => boolean): (string | number)[][] {
+  const groups = new Map<string, NightTicket[]>()
+  for (const t of ts) groups.set(band(t), [...(groups.get(band(t)) ?? []), t])
+  return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, xs]) => {
+    const wins = xs.filter((t) => (t.pnlUsd ?? 0) > 0)
+    const misses = xs.filter((t) => (t.pnlUsd ?? 0) <= 0)
+    const won = sum(wins, (t) => t.pnlUsd ?? 0)
+    const lost = -sum(misses, (t) => t.pnlUsd ?? 0)
+    const avgWin = wins.length ? won / wins.length : 0
+    const avgMiss = misses.length ? lost / misses.length : 0
+    const tn = xs.filter(isTonight)
+    const tnWins = tn.filter((t) => (t.pnlUsd ?? 0) > 0).length
+    return [k.slice(3), xs.length, `${wins.length}-${misses.length}`, pct(wins.length / xs.length), `${(sum(xs, price) / xs.length).toFixed(0)}c`, `$${sum(xs, stakeUsd).toFixed(0)}`, money(won), money(-lost), money(won - lost), `$${avgWin.toFixed(2)}`, `$${avgMiss.toFixed(2)}`, avgWin > 0 ? (avgMiss / avgWin).toFixed(1) : '', tn.length ? `${tnWins}-${tn.length - tnWins} ${money(sum(tn, (t) => t.pnlUsd ?? 0))}` : '']
+  })
+}
+export function smallWinsSection(live: NightTicket[], day: string, dayOf: (t: { createdAt: number }) => string): string[] {
+  if (!live.length) return []
+  const isTonight = (t: NightTicket): boolean => dayOf(t) === day
+  const head = ['Trades', 'W-L', 'Won', 'Average price', 'Staked', 'Won $', 'Missed $', 'Net', 'Average win', 'Average miss', 'Wins to cover a miss', 'Tonight']
+  const out = ['## Small wins and partial fills, live', '', `Every live trade settled so far, ${live.length}, by what a win pays and by the price paid. Wins to cover a miss is the average miss over the average win.`, '']
+  out.push('**By what a win pays**', '', ...table(['Win pays', ...head], smallWinsRows(live, winPaysBand, isTonight)), '')
+  out.push('**By price paid**', '', ...table(['Price paid', ...head], smallWinsRows(live, priceBand, isTonight)), '')
+  const partial = live.filter(isPartial)
+  const pTonight = partial.filter(isTonight)
+  out.push(`Partial fills, the book giving under half of what the bot asked: ${pTonight.length} tonight for ${money(sum(pTonight, (t) => t.pnlUsd ?? 0))} on $${sum(pTonight, stakeUsd).toFixed(2)} staked; ${partial.length} on record for ${money(sum(partial, (t) => t.pnlUsd ?? 0))}.`, '')
+  const misses = live.filter((t) => isTonight(t) && winPaysUsd(t) < 1 && (t.pnlUsd ?? 0) <= 0).sort((a, b) => (a.pnlUsd ?? 0) - (b.pnlUsd ?? 0))
+  if (misses.length) out.push('**Misses tonight on trades that paid under $1 to win**', '', ...table(['Bot', 'Play', 'Bought', 'Win would pay', 'Lost'], misses.map((t) => [t.botName, t.title, `${+t.filledContracts.toFixed(2)} at ${price(t)}c${isPartial(t) ? ` (asked ${t.contracts})` : ''}`, `$${winPaysUsd(t).toFixed(2)}`, money(t.pnlUsd ?? 0)])), '')
+  return out
+}
 
 export interface Tally { placed: number; filled: number; settled: number; won: number; stakedUsd: number; feeUsd: number; pnlUsd: number; expectedUsd: number }
 export function tally(ts: NightTicket[]): Tally {
@@ -318,8 +360,10 @@ export function nightlyReport(input: NightInput): string {
     }).filter((r): r is (string | number)[] => r !== null)), '')
   }
 
+  out.push(...smallWinsSection(input.tickets.filter((t) => isLive(t) && done(t) && dayOf(t) <= day), day, dayOf))
+
   // Our number against the market's, on every play passed over and settled.
-  const seen = seenPlays(Object.entries(input.missed).filter(([d]) => d <= day).flatMap(([, rs]) => rs), input.results, input.lines)
+  const seen =seenPlays(Object.entries(input.missed).filter(([d]) => d <= day).flatMap(([, rs]) => rs), input.results, input.lines)
   if (seen.length) {
     out.push('## Our number against the market', '')
     out.push(`Every play the bots looked at and passed over, once per quarter, ${seen.length} settled so far. Brier is the squared miss; whichever is lower was closer to what happened. Buy all is what taking every one at the market's price would have made a contract after the fee. Plays on one game settle together, so read the Games column as the real sample.`, '')

@@ -18,6 +18,7 @@ const NAMES: Record<string, string> = {
   'entry.underEdgePp': 'Prop unders only at an edge of (points)',
   'entry.underFirstMin': 'Prop unders only in the first minutes of a quarter',
   'entry.astUnderRoomOff': 'Assist unders skipped at this room left',
+  'entry.closeQ4Within': 'Close 4th quarter skip (points)',
   'entry.number': 'Chance it reads',
   'entry.minEdgePp': 'Minimum edge (points)',
   'entry.maxEdgePp': 'Maximum edge (points)',
@@ -31,6 +32,8 @@ const NAMES: Record<string, string> = {
   'entry.basis': 'Chooses trades on',
   'entry.pickGapPp': 'Our pick priced under our number by (points)',
   'entry.maxSpreadC': 'Widest book (cents)',
+  'entry.midBandC': 'Middle of the book (cents)',
+  'entry.c2Build': 'Only this c2 build',
   'entry.pregameWindowMin': 'Pregame plays wait until (minutes before the start)',
   'entry.orderType': 'How it buys',
   'entry.bidRestS': 'Bid waits (seconds)',
@@ -42,6 +45,9 @@ const NAMES: Record<string, string> = {
   'size.bankrollUsd': 'Bankroll ($)',
   'size.maxContracts': 'Most contracts a trade',
   'size.maxGameEquityPct': 'Most of the account on one game',
+  'size.fixedContracts': 'Contracts every trade',
+  'size.noGameCap': 'No game cap (paper)',
+  'size.doubleOnTrends': 'Double on proven trends',
   'exit.mode': 'Exit',
   'exit.targetC': 'Exit target (cents)',
   'exit.afterMin': 'Sell after (minutes)',
@@ -51,6 +57,7 @@ const NAMES: Record<string, string> = {
   'guards.onePositionPerMarket': 'One position a contract',
   'guards.noOpposingBets': 'Never bet against itself',
   'guards.oneEntryPerGame': 'One entry a game',
+  'guards.onePerPlayerStat': 'One entry per player and stat a game',
   'guards.add': 'One add to a team it holds',
   'guards.add.maxPriceC': 'Adds only at or under (cents)',
   'guards.add.minEdgePp': 'Adds only this far under our number (points)',
@@ -75,7 +82,8 @@ export function fieldName(path: string): string {
 }
 
 export function fieldValue(path: string, v: unknown): string {
-  if ((path === 'guards.add' || path === 'entry.astUnderRoomOff') && (v === null || v === undefined)) return 'off'
+  if ((path === 'guards.add' || path === 'entry.astUnderRoomOff' || path === 'entry.closeQ4Within') && (v === null || v === undefined)) return 'off'
+  if (path === 'entry.closeQ4Within' && typeof v === 'number') return `within ${v}`
   if (path === 'entry.astUnderRoomOff' && Array.isArray(v)) return `room ${v[0]} to ${v[1]}`
   if (path === 'guards.add' && typeof v === 'object') { const a = v as { maxPriceC: number; minEdgePp: number; quarters: string[]; maxUsd: number }; return `${a.quarters.join(', ')}, at ${a.maxPriceC}c or less, ${a.minEdgePp}+ points under our number, up to $${a.maxUsd}` }
   if (v === null || v === undefined) return path.includes('maxTrailing') || path.includes('pickGap') || path.includes('maxSpread') || path.includes('propTopPlayers') || path.includes('maxEdge') || path.includes('underEdge') || path.includes('underFirstMin') ? 'no limit' : 'none'

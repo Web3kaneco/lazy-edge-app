@@ -7,6 +7,7 @@ import type { DeskRec, DeskSnapshot } from '@shared/desk'
 import type { CashOutResult } from '@shared/exits'
 import type { OpenCombo } from '@shared/lockin'
 import type { MakerSettings, MakerState } from '@shared/maker'
+import type { HunterSettings, HunterState } from '@shared/hunter'
 import type { SpeedSettings, SpeedState } from '@shared/speed'
 import type { Fix } from '@shared/fixes'
 import type { LockState } from '@shared/profitlock'
@@ -121,7 +122,14 @@ export const api = {
   makerState: () => c<MakerState>('maker:state'),
   makerStart: () => c<MakerState>('maker:start'),
   makerStop: () => c<MakerState>('maker:stop'),
+  makerStartNovig: () => c<MakerState>('maker:startNovig'),
+  makerStopNovig: () => c<MakerState>('maker:stopNovig'),
+  makerMarkBuyer: (id: string, how: 'block' | 'allow' | 'rules') => c<MakerState>('maker:markBuyer', id, how),
   makerSave: (s: MakerSettings) => c<MakerState>('maker:saveSettings', s),
+  hunterState: () => c<HunterState>('hunter:state'),
+  hunterStart: () => c<HunterState>('hunter:start'),
+  hunterStop: () => c<HunterState>('hunter:stop'),
+  hunterSave: (s: HunterSettings) => c<HunterState>('hunter:saveSettings', s),
   speedState: (days = 7) => c<SpeedState>('speed:state', days),
   speedLive: () => c<boolean>('speed:live'),
   speedLaneOn: () => c<SpeedState>('speed:laneOn'),

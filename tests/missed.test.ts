@@ -18,24 +18,26 @@ const play = (period: number): Signal => ({
 const rows = () => readdirSync(join(home, 'missed')).flatMap((f) => readFileSync(join(home, 'missed', f), 'utf8').trim().split('\n').map((l) => JSON.parse(l)))
 
 describe('the missed plays record', () => {
-  it('writes what a bot passed over, with the play as it looked, once per quarter', () => {
+  it('writes what a bot passed over, with the play as it looked, once per quarter', async () => {
     const now = Date.UTC(2026, 10, 23, 2, 0)
     missed.note('bot-1', play(2), 'pick_only', 'edge bot', now)
     missed.note('bot-1', play(2), 'pick_only', 'edge bot', now + 60_000)
     missed.note('bot-1', play(3), 'pick_only', 'edge bot', now + 120_000)
     missed.note('bot-2', play(3), 'pick_only', 'edge bot', now + 120_000)
+    await missed.flushNow()
     const r = rows()
     expect(r).toHaveLength(3)
     expect(r[0]).toMatchObject({ botId: 'bot-1', gate: 'pick_only', signalKey: 'nba:g1:MONEYLINE:home', play: { ourP: 0.62, marketP: 0.55, quarter: 'Q2' } })
     expect(r.map((x) => x.play.quarter)).toEqual(['Q2', 'Q3', 'Q3'])
   })
 
-  it('keeps every combo the bot looked at, once per outcome a day, with its legs and prices', () => {
+  it('keeps every combo the bot looked at, once per outcome a day, with its legs and prices', async () => {
     const now = Date.UTC(2026, 10, 24, 2, 0)
     const pick = { legs: [{ contract: 'KXNBAGAME-99JAN23OKCIND-OKC', side: 'yes', title: 'OKC over IND', ourP: 0.7, askC: 66 }, { contract: 'KXNBAGAME-99JAN23CLECHI-CLE', side: 'yes', title: 'CLE over CHI', ourP: 0.65, askC: 60 }], chance: 0.455, legsPriceC: 39.6 }
     missed.combo('combos', 'combo:a+b', pick, 'combo_skipped', 'no quote', now)
     missed.combo('combos', 'combo:a+b', pick, 'combo_skipped', 'no quote', now + 60_000)
     missed.combo('combos', 'combo:a+b', pick, 'filled', 'YES 1 @ 38c', now + 120_000)
+    await missed.flushNow()
     const c = rows().filter((r) => r.type === 'combo')
     expect(c.map((r) => r.outcome)).toEqual(['combo_skipped', 'filled'])
     expect(c[0]).toMatchObject({ botId: 'combos', chance: 0.455, legsPriceC: 39.6, legs: [{ contract: 'KXNBAGAME-99JAN23OKCIND-OKC', ourP: 0.7, askC: 66 }, { title: 'CLE over CHI' }] })

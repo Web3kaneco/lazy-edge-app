@@ -1,4 +1,5 @@
 import { words } from '@shared/gatewords'
+import { takeWords } from '@shared/reasons'
 import { VENUE_NAMES } from '@shared/venues'
 import { Fragment, useEffect, useState } from 'react'
 import { api, usd, type Ticket } from '../api'
@@ -22,7 +23,7 @@ export function Ledger({ onReport }: { onReport: (ticketId: string) => void }) {
   return (
     <>
       <h1>Ledger</h1>
-      <p className="lede">Every ticket, append only. Fills and settlements are read back from the venue's own record. Click a row for the full audit trail, to check the play against Kalshi and the bot's rules, or to report it.</p>
+      <p className="lede">Every ticket, append only. Fills and settlements are read back from the venue's own record. Click a row to see why the bot took it, to check the play against Kalshi and the bot's rules, or to report it.</p>
       <div className="row" style={{ marginBottom: 12 }}>
         <select value={days} onChange={(e) => setDays(Number(e.target.value))} style={{ width: 160 }}>
           {[1, 7, 30, 90].map((d) => <option key={d} value={d}>Last {d} day{d > 1 ? 's' : ''}</option>)}
@@ -53,11 +54,16 @@ export function Ledger({ onReport }: { onReport: (ticketId: string) => void }) {
                 {open === t.id && (
                   <tr>
                     <td colSpan={11} className="small">
-                      <div className="mono muted">{t.contract}</div>
-                      {t.why && <div>{t.why}</div>}
+                      <div><b>Why this bot took it</b></div>
+                      {takeWords(t).map((w) => <div key={w}>{w}</div>)}
+                      {t.why && <div className="muted">{t.why}</div>}
                       {trailWords(t.play?.trail) && <div className="muted">Just before: {trailWords(t.play?.trail)}</div>}
-                      <ul style={{ margin: '6px 0' }}>{t.audit.map((a, i) => <li key={i} className="muted">{a}</li>)}</ul>
                       {t.error && <div className="err">{t.error}</div>}
+                      <details style={{ margin: '6px 0' }}>
+                        <summary>The bot's own record</summary>
+                        <div className="mono muted">{t.contract}</div>
+                        <ul style={{ margin: '6px 0' }}>{t.audit.map((a, i) => <li key={i} className="muted">{a}</li>)}</ul>
+                      </details>
                       <div className="muted">fee {usd(t.feeUsd)}</div>
                       <PlayActions ticketId={t.id} onReport={onReport} />
                     </td>

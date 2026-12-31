@@ -46,10 +46,14 @@ const ctx = (paperUsd = 1000): GateContext => ({
 })
 
 describe('buy our pick, 2026-11-17', () => {
-  it('buys our pick priced above our chance, flat, where an edge bot cannot', () => {
-    const d = evaluate(pick(), pickBot(), account(), ctx())
+  // 2026-12-18: a pick priced above our chance is a negative EV, and no bot
+  // buys one any more (NBA Pregame bought DEN at -4.7c on 12-17).
+  it('buys our pick under our chance, flat, never above it', () => {
+    expect(evaluate(pick(), pickBot(), account(), ctx())).toMatchObject({ kind: 'skip', gate: 'no_venue' })
+    expect((evaluate(pick(), pickBot(), account(), ctx()) as { detail: string }).detail).toMatch(/^kalshi:ev -/)
+    const d = evaluate(pick({ ourP: 0.9 }), pickBot(), account(), ctx())
     expect(d).toMatchObject({ kind: 'trade', side: 'yes', limitPriceC: 85, contracts: 5, costUsd: 4.25 })
-    if (d.kind === 'trade') expect(d.audit.join(' ')).toContain('basis our pick at 80.0%')
+    if (d.kind === 'trade') expect(d.audit.join(' ')).toContain('basis our pick at 90.0%')
     // The same play is not one for a bot that trades the edge.
     expect(evaluate(pick(), bot(), account(), ctx())).toMatchObject({ kind: 'skip', gate: 'pick_only' })
     expect(evaluate(pick({ pickOnly: undefined }), bot(), account(), ctx())).toMatchObject({ kind: 'skip', gate: 'min_edge' })
@@ -70,8 +74,8 @@ describe('buy our pick, 2026-11-17', () => {
     expect(evaluate(stale, pickBot(), account(), ctx())).toMatchObject({ gate: 'no_venue', detail: 'kalshi:stale' })
   })
 
-  it('sizes a pick with no edge at nothing under Kelly', () => {
-    expect(evaluate(pick(), pickBot((b) => { b.size.sizing = 'kelly' }), account(), ctx())).toMatchObject({ gate: 'kelly_zero' })
+  it('refuses a pick with no edge before Kelly sizes it', () => {
+    expect(evaluate(pick(), pickBot((b) => { b.size.sizing = 'kelly' }), account(), ctx())).toMatchObject({ gate: 'no_venue' })
   })
 })
 
@@ -85,8 +89,8 @@ describe('flat sizing', () => {
     expect(evaluate(edgePlay(), bot((b) => { b.size.sizing = 'flat'; b.size.maxTradeUsd = 3 }), account(), ctx())).toMatchObject({ contracts: 6, costUsd: 3 })
   })
 
-  it('is still held to the balance and the contract limit', () => {
-    expect(evaluate(edgePlay(), bot((b) => { b.size.sizing = 'flat' }), account(), ctx(4))).toMatchObject({ contracts: 8, costUsd: 4 })
+  it('is held to the contract limit, and on paper not to the paper balance (paper never runs out)', () => {
+    expect(evaluate(edgePlay(), bot((b) => { b.size.sizing = 'flat'; b.size.maxTradeUsd = 5 }), account(), ctx(4))).toMatchObject({ kind: 'trade', contracts: 10, costUsd: 5 })
     expect(evaluate(edgePlay(), bot((b) => { b.size.sizing = 'flat'; b.size.maxContracts = 3 }), account(), ctx())).toMatchObject({ contracts: 3 })
   })
 
@@ -204,8 +208,8 @@ describe('/v1/nba/picks', () => {
   it('is bought by a pick bot by its own rules, whatever the API signal says', () => {
     const s = nbaPicks([{ ...row, signal: 'WATCH', reason: 'the price is over 92c' }], NOW).signals[0]!
     // The engine adds the tip time; 10 minutes out is inside the pregame window.
-    const quoted = { ...s, startsAt: NOW + 10 * 60_000, quotes: [{ ...s.quotes[0]!, ask: 0.82, askSize: 500, priceAgeS: 20 }] }
-    expect(evaluate(quoted, pickBot((b) => { b.market.phase = 'pregame' }), account(), ctx())).toMatchObject({ kind: 'trade', limitPriceC: 82 })
+    const quoted = { ...s, startsAt: NOW + 10 * 60_000, quotes: [{ ...s.quotes[0]!, ask: 0.75, askSize: 500, priceAgeS: 20 }] }
+    expect(evaluate(quoted, pickBot((b) => { b.market.phase = 'pregame' }), account(), ctx())).toMatchObject({ kind: 'trade', limitPriceC: 75 })
     expect(evaluate(quoted, bot(), account(), ctx())).toMatchObject({ gate: 'pick_only' })
   })
 })
@@ -237,8 +241,12 @@ describe("our chance above the price, and the confident picks starter, 2026-11-2
     const d = evaluate(at(77), gapBot(), account(), ctx())
     if (d.kind === 'trade') expect(d.audit.join(' ')).toContain('priced at least 3pp under it')
     expect(evaluate(at(78), gapBot(), account(), ctx())).toMatchObject({ gate: 'no_venue', detail: 'kalshi:gap 2.0pp under 3pp' })
-    // With the gap off, the same price above our chance is still bought.
-    expect(evaluate(at(85), pickBot(), account(), ctx())).toMatchObject({ kind: 'trade' })
+    // With the gap off, a price just under our chance is bought, and one above
+    // it is not (2026-12-18).
+    expect(evaluate(at(76), pickBot(), account(), ctx())).toMatchObject({ kind: 'trade' })
+    // 2 points under our chance is still under water once the fee is paid.
+    expect(evaluate(at(78), pickBot(), account(), ctx())).toMatchObject({ gate: 'no_venue' })
+    expect(evaluate(at(85), pickBot(), account(), ctx())).toMatchObject({ gate: 'no_venue' })
   })
 
   it('reads an old pick bot as having no gap', () => {

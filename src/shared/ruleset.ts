@@ -27,6 +27,7 @@ export const DEFAULT_ACCOUNT: AccountSettings = {
   },
   accountDailyDrawdownUsd: 50, // the server engine default
   accountMaxOpenExposureUsd: 200,
+  accountMaxGamePct: 0.1,
   novigMaxOpenUsd: 25,
   // Off until the user sets it: up 20%, then cash out on a 5 point give back.
   profitLock: { enabled: false, watch: 'live', upPct: 20, trailPct: 5 }
@@ -56,6 +57,7 @@ export function defaultBot(id: string, name: string): BotSettings {
       underEdgePp: null,
       underFirstMin: null,
       astUnderRoomOff: null,
+      closeQ4Within: null,
       number: 'honest',
       minEvCents: 0.5, // MLB_MIN_EV_C
       edgeHaircut: 0.5, // MLB_EDGE_HAIRCUT, the 811 fill forensic
@@ -70,6 +72,8 @@ export function defaultBot(id: string, name: string): BotSettings {
       run: null,
       pickGapPp: null,
       maxSpreadC: null,
+      midBandC: null,
+      c2Build: null,
       pregameWindowMin: 15,
       orderType: 'take',
       bidRestS: 300,
@@ -82,7 +86,10 @@ export function defaultBot(id: string, name: string): BotSettings {
       minTradeUsd: 1, // MLB_MIN_TRADE_USD
       maxContracts: 100,
       maxGameEquityPct: 0.35, // MLB_MAX_GAME_EQUITY_PCT, the 255 contract weeks
-      sizing: 'kelly'
+      sizing: 'kelly',
+      doubleOnTrends: false,
+      fixedContracts: null,
+      noGameCap: false
     },
     // Held to settlement until the user picks an exit; +10c is the scalp target.
     exit: { mode: 'hold', targetC: 10, afterMin: 15, atQuarterEnd: false, runWithin: 3, runStop: 5 },
@@ -94,6 +101,7 @@ export function defaultBot(id: string, name: string): BotSettings {
       onePositionPerMarket: true, // the backtest harness
       noOpposingBets: true, // the 2026-11-14 ledger audit: both moneylines, both sides of one rung
       oneEntryPerGame: false,
+      onePerPlayerStat: false,
       add: null,
       autoCancelS: 120, // the server engine default
       maxDailyDrawdownUsd: 50, // the server engine default

@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const calls: { method: string; url: string; body?: unknown; headers?: Record<string, string> }[] = []
 let replies: Record<string, unknown> = {}
 vi.mock('../src/main/data/http', () => ({
-  HttpError: class HttpError extends Error {},
+  HttpError: class HttpError extends Error { constructor(readonly status: number, readonly body: string) { super(`HTTP ${status}: ${body}`) } },
   requestJson: async (url: string, opts: { method?: string; body?: unknown; headers?: Record<string, string> } = {}) => {
     const method = opts.method ?? 'GET'
     calls.push({ method, url, body: opts.body, headers: opts.headers })
@@ -22,6 +22,7 @@ vi.mock('../src/main/store/vault', () => ({
 }))
 
 const { KalshiVenue, kalshiOrderUpdate, kalshiPlaced, kalshiShardCash } = await import('../src/main/venues/kalshi')
+const { HttpError } = await import('../src/main/data/http')
 const { kalshiFee } = await import('../src/main/rules/fees')
 
 // Shapes as Kalshi documents them (docs.kalshi.com/openapi.yaml, 2026-11).
@@ -190,6 +191,43 @@ describe('Kalshi venue requests', () => {
     expect(r).toMatchObject({ ok: false, status: 'rejected' })
     expect(r.error).toMatch(/shard 3 needs 498c, has 50c, the other shards 100c/)
     expect(calls.some((c) => c.url.includes('intra_exchange_instance_transfer') || c.url.includes('/events/orders'))).toBe(false)
+  })
+
+  // 2026-12-24 review: an order whose answer was lost was recorded rejected
+  // and never looked at again, though Kalshi may have taken it.
+  describe('an order whose answer is lost', () => {
+    const listed = (o: Record<string, unknown>[]) => ({
+      ...shardReplies({ 0: 20_000 }, 'KXNBAREB-99JAN01AAABBB-AAASTAR1-6', 0),
+      'GET /portfolio/orders': { orders: o, cursor: '' },
+      'GET /portfolio/fills': { fills: [{ order_id: 'ord-9', count_fp: '6.00', yes_price_dollars: '0.2100', no_price_dollars: '0.7900', fee_cost: '0.0600' }], cursor: '' }
+    })
+    const mine = order({ order_id: 'ord-9', client_order_id: 'k1', ticker: 'KXNBAREB-99JAN01AAABBB-AAASTAR1-6', outcome_side: 'no', status: 'executed', fill_count_fp: '6.00', remaining_count_fp: '0.00' })
+
+    it('a timeout is looked up by its client id, and what Kalshi holds is recorded', async () => {
+      replies = { ...listed([order({ order_id: 'other', client_order_id: 'x' }), mine]), 'POST /portfolio/events/orders': () => { throw new Error('This operation was aborted') } }
+      const r = await new KalshiVenue(() => 'production').place(noOrder)
+      expect(r).toMatchObject({ ok: true, venueOrderId: 'ord-9', status: 'filled', filledContracts: 6, avgFillC: 79 })
+    })
+    it('a second try that Kalshi calls order_already_exists is looked up too', async () => {
+      replies = { ...listed([mine]), 'POST /portfolio/events/orders': () => { throw new HttpError(409, '{"error":{"code":"order_already_exists"}}', 'x') } }
+      expect(await new KalshiVenue(() => 'production').place(noOrder)).toMatchObject({ ok: true, venueOrderId: 'ord-9' })
+    })
+    it('order_in_progress, the same client id still being placed, is looked up too', async () => {
+      replies = { ...listed([mine]), 'POST /portfolio/events/orders': () => { throw new HttpError(409, '{"error":{"code":"order_in_progress"}}', 'x') } }
+      expect(await new KalshiVenue(() => 'production').place(noOrder)).toMatchObject({ ok: true, venueOrderId: 'ord-9' })
+    })
+    it('not listed is still a rejection, saying it was not confirmed', async () => {
+      replies = { ...listed([]), 'POST /portfolio/events/orders': () => { throw new Error('fetch failed') } }
+      const r = await new KalshiVenue(() => 'production').place(noOrder)
+      expect(r).toMatchObject({ ok: false, status: 'rejected' })
+      expect(r.error).toMatch(/^not confirmed: fetch failed/)
+    })
+    it('a refusal Kalshi answered is a rejection with no lookup', async () => {
+      replies = { ...listed([mine]), 'POST /portfolio/events/orders': () => { throw new HttpError(400, '{"error":{"code":"invalid_price"}}', 'x') } }
+      const r = await new KalshiVenue(() => 'production').place(noOrder)
+      expect(r).toMatchObject({ ok: false, status: 'rejected' })
+      expect(calls.some((c) => c.url.includes('/portfolio/orders'))).toBe(false)
+    })
   })
 
   it('reads the cash on each shard from the balance breakdown', () => {

@@ -9,8 +9,9 @@
 // past 20 points of gap, a leg with no rung or no ask, or a chance the API
 // will not price is left out, with why.
 import { kalshiGameCode, kalshiRungs, mapLeg, NFL_PROP_SERIES, nflSlips, type KalshiRung, type MappedLeg, type Slip } from '@shared/nflcombos'
-import { nflPriceBody, pricedChance, ruleChance, type PickLeg, type RecordShift } from '@shared/parlays'
+import { nflPriceBody, pricedApart, PRICED_APART, pricedChance, ruleChance, type PickLeg, type RecordShift } from '@shared/parlays'
 import { lazyedge } from '../data/lazyedge'
+import { HttpError } from '../data/http'
 import type { NflMarketMap } from '../data/normalize'
 import type { KalshiVenue } from '../venues/kalshi'
 
@@ -33,21 +34,42 @@ export interface RuledSlip {
   chance: number
   edgePp: number
 }
-export interface SkippedSlip { slip: Slip; outcome: 'unmapped' | 'no_price' | 'rules' | 'unpriced'; why: string; legs?: MappedLeg[] }
+export interface SkippedSlip { slip: Slip; outcome: 'unmapped' | 'no_price' | 'rules' | 'unpriced'; why: string; legs?: MappedLeg[]; fault?: string }
+
+// Why a price call gave no chance, in words. A refusal and an outage looked the
+// same until 2026-12-30, so about 1,000 refusals of our own request went unseen.
+export function priceFault(err: unknown): string {
+  if (err instanceof HttpError) return err.status < 500 && err.status !== 429 ? `the API refused the request (${err.status}: ${err.body.replace(/\s+/g, ' ').slice(0, 120)})` : `the API could not answer (${err.status})`
+  return `no answer from the API (${(err as Error).message.slice(0, 80)})`
+}
 
 // The API's answer for one set of chances, kept ten minutes: the bot asks
-// every two minutes and the picker on every refresh.
-const priced = new Map<string, { at: number; p: number | null }>()
-export async function slipChance(legs: Pick<PickLeg, 'player' | 'stat' | 'over' | 'line' | 'gameId' | 'ourP'>[]): Promise<number | null> {
+// every two minutes and the picker on every refresh. No answer at all is asked
+// again after one minute.
+const priced = new Map<string, { at: number; p: number | null; fault: string | null; keepMs: number }>()
+export async function slipChance(legs: Pick<PickLeg, 'player' | 'stat' | 'over' | 'line' | 'gameId' | 'ourP'>[]): Promise<{ p: number | null; fault: string | null }> {
   const body = nflPriceBody(legs as PickLeg[])
   const key = JSON.stringify(body)
   const hit = priced.get(key)
-  if (hit && Date.now() - hit.at < 10 * 60_000) return hit.p
+  if (hit && Date.now() - hit.at < hit.keepMs) return hit
   let p: number | null = null
-  try { p = pricedChance(await lazyedge.nflParlayPrice(body)) } catch { p = null }
-  priced.set(key, { at: Date.now(), p })
+  let fault: string | null = null
+  let keepMs = 10 * 60_000
+  try {
+    const answer = await lazyedge.nflParlayPrice(body)
+    if (pricedApart(answer, legs)) { fault = PRICED_APART; keepMs = 15_000 }
+    else {
+      p = pricedChance(answer)
+      if (p === null) fault = 'the API answered with no chance for these legs'
+    }
+  } catch (err) {
+    fault = priceFault(err)
+    if (!fault.includes('refused')) keepMs = 60_000
+  }
+  const out = { at: Date.now(), p, fault, keepMs }
+  priced.set(key, out)
   if (priced.size > 500) priced.delete(priced.keys().next().value!)
-  return p
+  return out
 }
 
 export async function ruledSlips(o: {
@@ -113,8 +135,8 @@ export async function ruledSlips(o: {
     // games multiply if it cannot, legs on one game are left out.
     const apiLegs = legs.map((l, i) => ({ player: s.legs[i]!.player, stat: s.legs[i]!.stat, over: l.side === 'yes', line: l.floor, gameId: s.legs[i]!.gameId, ourP: l.ourP }))
     const together = await slipChance(apiLegs)
-    const chance = together ?? (games.size === legs.length ? legs.reduce((p, l) => p * l.ourP, 1) : null)
-    if (chance === null) { skipped.push({ slip: s, outcome: 'unpriced', why: 'the API could not price these legs together on our chances', legs }); continue }
+    const chance = together.p ?? (games.size === legs.length ? legs.reduce((p, l) => p * l.ourP, 1) : null)
+    if (chance === null) { skipped.push({ slip: s, outcome: 'unpriced', why: `these legs could not be priced together: ${together.fault}`, legs, ...(together.fault ? { fault: together.fault } : {}) }); continue }
     // Measured against what an informed maker would charge, the legs one by
     // one times the same lift the chance carries (shared/parlays.ts parlayOf).
     const multiplied = legs.reduce((p, l) => p * l.ourP, 1)

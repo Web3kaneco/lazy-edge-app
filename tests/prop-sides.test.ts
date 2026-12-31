@@ -39,6 +39,38 @@ describe('prop sides switched off and the unders edge range (2026-11-24)', () =>
     expect(evaluate(prop('PTS', false, 0.76, 70), b, DEFAULT_ACCOUNT, ctx()).kind).toBe('trade')
   })
 
+  it('leaves NFL props alone: threes off must not stop an NFL yards prop (2026-12-20)', () => {
+    const b = bot(); b.market.sports = ['NFL']; b.market.propSidesOff = ['3PM over', '3PM under']
+    const contract = 'KXNFLRECYDS-99JAN01AAABBB-AAAPLAYER1-30'
+    const s = prop('PTS', true, 0.76, 70) as Signal & { quotes: [Signal['quotes'][number]] }
+    const nfl: Signal = { ...s, sport: 'NFL', key: `nfl:g1:PROP:${contract}:yes`, quotes: [{ ...s.quotes[0], contract }] }
+    expect(evaluate(nfl, b, DEFAULT_ACCOUNT, ctx()).kind).toBe('trade')
+    // An NBA prop whose stat cannot be read is still refused while a side is off.
+    const nba = bot(); nba.market.propSidesOff = ['3PM over']
+    expect(evaluate({ ...s, key: 'nba:g1:PROP:unknown', quotes: [{ ...s.quotes[0], contract: 'UNKNOWN-1' }] }, nba, DEFAULT_ACCOUNT, ctx())).toMatchObject({ kind: 'skip', gate: 'prop_side_off' })
+  })
+
+  it('buys NFL rushing yards alone when the other NFL stats are off (2026-12-28)', () => {
+    const b = bot(); b.market.sports = ['NFL', 'NBA']
+    b.market.propSidesOff = ['REC YDS over', 'REC YDS under', 'CATCHES over', 'CATCHES under', 'PASS YDS over', 'PASS YDS under']
+    const nfl = (series: string, over = true): Signal => {
+      const contract = `${series}-99JAN01AAABBB-AAAPLAYER1-30`
+      const s = prop('PTS', over, 0.76, 70)
+      return { ...s, sport: 'NFL', key: `nfl:g1:PROP:${contract}:yes`, quotes: [{ ...s.quotes[0]!, contract }] }
+    }
+    expect(evaluate(nfl('KXNFLRSHYDS'), b, DEFAULT_ACCOUNT, ctx()).kind).toBe('trade')
+    expect(evaluate(nfl('KXNFLRSHYDS', false), b, DEFAULT_ACCOUNT, ctx()).kind).toBe('trade')
+    expect(evaluate(nfl('KXNFLREC'), b, DEFAULT_ACCOUNT, ctx())).toMatchObject({ gate: 'prop_side_off', detail: 'CATCHES over' })
+    expect(evaluate(nfl('KXNFLRECYDS', false), b, DEFAULT_ACCOUNT, ctx())).toMatchObject({ gate: 'prop_side_off', detail: 'REC YDS under' })
+    expect(evaluate(nfl('KXNFLPASSYDS'), b, DEFAULT_ACCOUNT, ctx())).toMatchObject({ gate: 'prop_side_off', detail: 'PASS YDS over' })
+    // A stat the switches cannot name is refused, not guessed, and NBA props are untouched.
+    expect(evaluate(nfl('KXNFLSACKS'), b, DEFAULT_ACCOUNT, ctx())).toMatchObject({ gate: 'prop_side_off', detail: 'stat or side unknown' })
+    expect(evaluate(prop('PTS', true, 0.76, 70), b, DEFAULT_ACCOUNT, ctx()).kind).toBe('trade')
+    expect(botSentence(b)).toContain('never receiving yard overs')
+    b.market.sports = ['NBA']
+    expect(botSentence(b)).not.toContain('receiving')
+  })
+
   it('holds unders to 5 to 7 points at the price paid, and leaves overs alone', () => {
     const b = bot(); b.entry.underEdgePp = [5, 7]
     expect(evaluate(prop('PTS', false, 0.74, 70), b, DEFAULT_ACCOUNT, ctx())).toMatchObject({ kind: 'skip', gate: 'under_edge' })
@@ -101,6 +133,46 @@ describe('assist unders skipped at 2 to 3 of room (2026-12-17)', () => {
   it('refuses when his count is unknown, and the sentence says it', () => {
     expect(evaluate(ast(null), b(), DEFAULT_ACCOUNT, ctx())).toMatchObject({ kind: 'skip', gate: 'ast_under_room' })
     expect(botSentence(b())).toContain('no assist unders with 2 to 3 more to spare')
+  })
+})
+
+describe('close 4th quarter skip (2026-12-18)', () => {
+  // Q4 with 6:40 left, the player's team ahead by lead.
+  const q4 = (s: Signal, lead: number | null, period = 4): Signal => ({ ...s, clock: { period, secondsRemaining: period > 4 ? null : 400, overtime: period > 4 }, prop: { ...s.prop!, teamLead: lead } })
+  const under = (lead: number | null, period = 4): Signal => q4(prop('PTS', false, 0.76, 70), lead, period)
+  const spread = (lead: number | null, period = 4): Signal => {
+    const contract = 'KXNBASPREAD-99JAN01AAABBB-BBB3'
+    return {
+      key: `nba:g1:SPREAD:${contract}`, sport: 'NBA', lane: 'SPREAD', phase: 'live', gameId: 'g1', title: 'AAA @ BBB BBB by over 3.5',
+      signalType: 'BUY_YES', explicitSide: 'yes', ourP: 0.66, marketP: 0.6, edgePp: 6, label: 'PRICE_GAP', kelly: null, trigger: false, measured: false,
+      clock: { period, secondsRemaining: period > 4 ? null : 400, overtime: period > 4 }, quotes: [{ venue: 'kalshi', contract, side: 'yes', ask: 0.6, askSize: 100, priceAgeS: 2 }],
+      team: { lead, winP: 0.7 }, why: null, receivedAt: 0
+    }
+  }
+  const b = (within: number | null = 6) => { const x = bot(); x.market.lanes = ['PROP', 'SPREAD']; x.entry.closeQ4Within = within; return x }
+
+  it('is off by default, so every bot loads unchanged', () => {
+    expect(defaultBot('x', 'X').entry.closeQ4Within).toBeNull()
+    const old = defaultBot('old', 'Old') as Record<string, any>
+    delete old.entry.closeQ4Within
+    expect(BotSettings.parse(old).entry.closeQ4Within).toBeNull()
+    expect(evaluate(under(3), b(null), DEFAULT_ACCOUNT, ctx()).kind).toBe('trade')
+  })
+
+  it('skips spreads and prop unders in a close 4th or overtime, either team ahead', () => {
+    expect(evaluate(under(3), b(), DEFAULT_ACCOUNT, ctx())).toMatchObject({ kind: 'skip', gate: 'close_game' })
+    expect(evaluate(under(-6), b(), DEFAULT_ACCOUNT, ctx())).toMatchObject({ kind: 'skip', gate: 'close_game' })
+    expect(evaluate(under(2, 5), b(), DEFAULT_ACCOUNT, ctx())).toMatchObject({ kind: 'skip', gate: 'close_game' })
+    expect(evaluate(spread(-3), b(), DEFAULT_ACCOUNT, ctx())).toMatchObject({ kind: 'skip', gate: 'close_game' })
+    expect(evaluate(under(null), b(), DEFAULT_ACCOUNT, ctx())).toMatchObject({ kind: 'skip', gate: 'close_game' })
+  })
+
+  it('takes a wider 4th, an earlier quarter, overs, and the sentence says it', () => {
+    expect(evaluate(under(7), b(), DEFAULT_ACCOUNT, ctx()).kind).toBe('trade')
+    expect(evaluate(spread(-12), b(), DEFAULT_ACCOUNT, ctx()).kind).toBe('trade')
+    expect(evaluate({ ...under(2), clock: { period: 3, secondsRemaining: 1100, overtime: false } }, b(), DEFAULT_ACCOUNT, ctx()).kind).toBe('trade')
+    expect(evaluate(q4(prop('PTS', true, 0.76, 70), 2), b(), DEFAULT_ACCOUNT, ctx()).kind).toBe('trade')
+    expect(botSentence(b())).toContain('no NBA spreads and prop unders in a 4th quarter within 6 points')
   })
 })
 

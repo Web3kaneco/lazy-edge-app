@@ -17,6 +17,7 @@ export const LABEL_NAMES = {
   RATING_Q: 'Disagrees with sportsbooks',
   ROLE_Q: 'Player role in question',
   TAIL_RUNG: 'Side spread line',
+  COMEBACK: 'NFL team behind',
   ILLIQUID: 'Too thin to trade',
   ROLE_PRICED: 'Role already priced in',
   UNPRICED: 'No price',
@@ -79,6 +80,7 @@ export const GLOSSARY: Section[] = [
       t(LABEL_NAMES.RATING_Q, 'Our number and the consensus of eleven sportsbooks disagree by 5 or more total points or 4 or more spread points. A disagreement with the books rather than a price on a venue, so most of these rows have nothing to buy. NFL board only. Code RATING_Q.'),
       t(LABEL_NAMES.ROLE_Q, 'LazyEdge and the venue disagree on how much a player will play, a depth chart question. NFL board only. Code ROLE_Q.'),
       t(LABEL_NAMES.TAIL_RUNG, 'An NBA spread line away from the best one. Each game\'s spread ladder has one best line, which arrives as Priced under our number; every other line arrives as this. Code TAIL_RUNG.'),
+      t(LABEL_NAMES.COMEBACK, 'An NFL team that is behind, offered on every refresh of the live game with the score, the clock and the live engine\'s chance it still wins. Only a bot that switches this on reads it, so the score and time limits decide which comebacks it buys. Code COMEBACK.'),
       t('Too thin, already priced in, no price', 'Shown by the API but never ranked, and no bot can trade them: the book is too thin to trade (ILLIQUID), the market has already priced in the player\'s role (ROLE_PRICED), or there is no price to buy at (UNPRICED).'),
       t('Venues', 'Where the bot prices and trades, among the venues you have saved a key for. A venue with no key is greyed out; with one key, that venue is always used. When both have the contract, the best price after fees wins. A live bot skips a venue that has no usable balance.')
     ]
@@ -86,8 +88,8 @@ export const GLOSSARY: Section[] = [
   {
     title: 'Entry: when a play is good enough',
     terms: [
-      t('Buy on', 'What a trade is chosen on. The edge buys where our chance beats the price by the minimum edge and expected value. Our pick buys only the side our number has winning, at the minimum chance and inside the price band, even when the price is above our chance, and the edge and EV minimums are not used. Graded NBA games showed our picks winning more often than we said, so the edge pointed at the other team; on 169 games it is promising and not yet proven, so prove it on paper first. NBA moneylines carry a pick on every game; other plays are bought only when the feed already backs our pick.'),
-      t('Our chance above the price', 'Bots that buy our pick only. The fewest probability points our chance must sit above the price you pay: at 74% and 3 points, the bot pays 71c at most. Leave it empty to buy our pick even when the price is above our chance. The graded NFL season made its money on our pick at 70% or more priced under our number.'),
+      t('Buy on', 'What a trade is chosen on. The edge buys where our chance beats the price by the minimum edge and expected value. Our pick buys only the side our number has winning, at the minimum chance and inside the price band, and the edge and EV minimums are not used, but it never buys at a negative EV: a price at or above our chance, after the fee, is refused (since 18 December 2026). Graded NBA games showed our picks winning more often than we said, so the edge pointed at the other team; on 169 games it is promising and not yet proven, so prove it on paper first. NBA moneylines carry a pick on every game; other plays are bought only when the feed already backs our pick.'),
+      t('Our chance above the price', 'Bots that buy our pick only. The fewest probability points our chance must sit above the price you pay: at 74% and 3 points, the bot pays 71c at most. Leave it empty to buy our pick at any price under our chance that still pays after the fee. The graded NFL season made its money on our pick at 70% or more priced under our number.'),
       t('Edge (pp)', 'Probability points: our chance that the contract pays minus the market\'s. 62% against 55% is a 7pp edge.'),
       t('Minimum edge', 'Plays with a smaller edge than this are skipped.'),
       t('EV after fees', 'Expected profit per contract in cents, after the venue\'s fee and the edge haircut, at the price you would actually pay. A play must clear this to trade.'),

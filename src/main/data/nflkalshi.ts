@@ -11,7 +11,7 @@
 import { kalshiGameCode, mapLeg, NFL_PROP_SERIES, type KalshiRung, type SlipLeg } from '@shared/nflcombos'
 import type { NflMarketMap, Normalized } from './normalize'
 
-// The API names teams by their nflverse codes; Kalshi uses its own for two.
+// The API names two teams by other codes; Kalshi uses its own for two.
 const KALSHI_CODE: Record<string, string> = { JAX: 'JAC', LA: 'LAR' }
 export const kalshiNflCode = (code: string): string => KALSHI_CODE[code.toUpperCase()] ?? code.toUpperCase()
 

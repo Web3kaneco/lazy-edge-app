@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { app } from 'electron'
 import { tradingDay } from '@shared/day'
 import type { Crowd } from '@shared/legrade'
-import { leAtRung, nflPropRows, type LineRow, type NflPropRow } from '@shared/lines'
+import { leAtRung, nbaPropLines, nflPropRows, type LineRow, type NbaPropLine, type NflPropRow } from '@shared/lines'
 import { initialKey, kalshiRungs, nameKey, NFL_PROP_SERIES } from '@shared/nflcombos'
 import { lazyedge } from '../data/lazyedge'
 import { nflMarketMaps } from '../data/normalize'
@@ -23,9 +23,7 @@ const FIRST_MS = 3 * 60_000
 const MOVE_P = 0.01
 const MOVE_C = 1
 const AGAIN_MS = 3 * 3_600_000
-const NBA_STATS: [string, string][] = [['pts', 'pts_'], ['reb', 'reb_'], ['ast', 'ast_'], ['3pm', '3pm_']]
 
-const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
 export class LineTracker {
@@ -59,7 +57,9 @@ export class LineTracker {
     try {
       rows.push(...await this.nfl(now))
       this.status.nflRungs = rows.length
-      const nba = await this.nba(now)
+      // Either sport's feed failing leaves the other's rows written.
+      let nbaError = ''
+      const nba = await this.nba(now).catch((err) => { nbaError = `NBA props: ${(err as Error).message.slice(0, 160)}`; return [] })
       this.status.nbaRungs = nba.length
       rows.push(...nba)
       // Kalshi's books, 100 rungs a read.
@@ -87,11 +87,14 @@ export class LineTracker {
         appendFileSync(join(dir, `${day}.jsonl`), `${out.join('\n')}\n`)
       }
       this.status.written += out.length
-      this.status.lastError = ''
+      this.status.lastError = nbaError
     } catch (err) {
       this.status.lastError = (err as Error).message.slice(0, 200)
     } finally {
       this.status.runs++; this.status.lastAt = now
+      // Kept where it can be looked at: from 10 to 30 December the NBA half
+      // wrote nothing and nothing said so.
+      keepSample('lines-read', this.status, now)
       this.running = false
     }
   }
@@ -128,27 +131,17 @@ export class LineTracker {
     return out
   }
 
-  // Every NBA game still to tip: each player's rungs as the feed lists them,
-  // counted from the same simulation runs.
+  // Every NBA game still to tip (shared/lines.ts nbaPropLines). A line once
+  // seen is kept until its tip: when the feed moves to another line, Kalshi's
+  // price on the old one goes on being written, with no chance of ours.
+  private nbaSeen = new Map<string, NbaPropLine>()
   private async nba(now: number): Promise<Omit<LineRow, 'bidC' | 'askC' | 'crowdYes' | 'crowdNo' | 'gamePeople'>[]> {
-    const body = await lazyedge.nbaProps().catch(() => null)
-    const out: Omit<LineRow, 'bidC' | 'askC' | 'crowdYes' | 'crowdNo' | 'gamePeople'>[] = []
-    for (const g of Array.isArray(body) ? body as any[] : []) {
-      const tip = g?.tip_time ? Date.parse(String(g.tip_time)) : NaN
-      if (g?.is_pregame === false || (Number.isFinite(tip) && tip <= now)) continue
-      for (const p of Array.isArray(g?.players) ? g.players : []) {
-        const player = String(p?.player_name ?? '').trim()
-        if (!player) continue
-        for (const [stat, pre] of NBA_STATS) {
-          const rungs = p?.[`${pre}rungs`] ?? p?.[`${stat}_rungs`]
-          for (const r of Array.isArray(rungs) ? rungs : []) {
-            const line = num(r?.line), le = num(r?.p_over)
-            if (line === null || typeof r?.ticker !== 'string') continue
-            out.push({ at: now, sport: 'NBA', game: String(g.game_id ?? ''), startsAt: Number.isFinite(tip) ? tip : null, player, stat, line, ticker: r.ticker, le, src: p?.[`${stat}_chance_source`] ? String(p[`${stat}_chance_source`]) : 'sim_runs', median: num(p?.[`${pre}projected_median`]) ?? num(p?.[`${stat}_projected_median`]) })
-          }
-        }
-      }
-    }
-    return out
+    const body = await lazyedge.nbaProps()
+    const lines = nbaPropLines(body, now)
+    const fresh = new Set(lines.map((l) => l.ticker))
+    for (const [t, l] of this.nbaSeen) if (l.startsAt === null || l.startsAt <= now) this.nbaSeen.delete(t)
+    const before = [...this.nbaSeen.values()].filter((l) => !fresh.has(l.ticker)).map((l) => ({ ...l, le: null, median: null, src: null }))
+    for (const l of lines) this.nbaSeen.set(l.ticker, l)
+    return [...lines, ...before].map((l) => ({ at: now, sport: 'NBA' as const, ...l }))
   }
 }

@@ -270,6 +270,12 @@ export function rawLegs(legs: PickLeg[]): PickLeg[] {
     .map((l) => ({ ...l, ourP: l.rawP, honest: ["the feed's own chance, not cut by our rules"], edgePp: r2(l.rawP * 100 - l.askC) }))
 }
 
+// Every leg on the feed's own chance, edge or not (2026-12-18, the team combos'
+// filtered out view, to see which teams go together even with no edge). Each card still says what our rules make of it.
+export function allLegs(legs: PickLeg[]): PickLeg[] {
+  return legs.map((l) => ({ ...l, ourP: l.rawP, honest: [l.rawP * 100 > l.askC ? "the feed's own chance, not cut by our rules" : `no edge: our ${(l.rawP * 100).toFixed(0)}% against the ${l.askC.toFixed(0)}c ask`], edgePp: r2(l.rawP * 100 - l.askC) }))
+}
+
 // What our rules make of a parlay shown on the feed's own chances: left out,
 // and why, or our chance and edge once each leg is cut (the parlay's lift
 // kept for legs that move together).
@@ -486,6 +492,17 @@ export function pricedChance(body: unknown): number | null {
   const c = num(b?.our_prob) ?? num(b?.quote?.our_prob) ?? num(b?.slip?.our_prob)
   return c !== null && c > 0 && c < 1 ? c : null
 }
+
+// Whether the API priced legs on one game without its table of how they move
+// together (correlation.status "off", for a few seconds after its server
+// restarts). Its chance is then the legs multiplied, so it is not used.
+export function pricedApart(body: unknown, legs: { gameId: string }[]): boolean {
+  const b = body as any
+  const status = b?.correlation?.status ?? b?.quote?.correlation?.status ?? b?.slip?.correlation?.status
+  return status === 'off' && new Set(legs.map((l) => l.gameId)).size < legs.length
+}
+
+export const PRICED_APART = 'the API had not yet loaded how legs on one game move together'
 
 // A real quote for a parlay, as the screen shows it before Buy.
 export interface PickQuote {

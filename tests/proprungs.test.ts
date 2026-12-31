@@ -104,14 +104,18 @@ describe('fresh numbers only, in game NBA props', () => {
   const bot = () => { const b = defaultBot('b', 'Props'); b.enabled = true; b.market.sports = ['NBA']; b.market.lanes = ['PROP']; return b }
   const at = (prop: Partial<NonNullable<Signal['prop']>>): Signal => { const s = feedProp(52); s.prop = { ...s.prop!, ...prop }; return s }
 
-  it('trades a live sim chance under 60s old on a box score under 45s old', () => {
+  it('trades a live sim chance up to 75s old on a box score under 45s old', () => {
     expect(freshNumbers({ liveModel: 'c2', pricedAt: 50_000, statsAt: 80_000 }, 100_000)).toEqual({ ok: true })
+    // 61 to 74s passes since 2026-12-23: the API refreshes about every 61s in stoppages
+    expect(freshNumbers({ liveModel: 'c2', pricedAt: 38_000, statsAt: 80_000 }, 100_000)).toEqual({ ok: true })
+    expect(freshNumbers({ liveModel: 'c2', pricedAt: 26_000, statsAt: 80_000 }, 100_000)).toEqual({ ok: true })
+    expect(freshNumbers({ liveModel: 'c2', pricedAt: 24_000, statsAt: 80_000 }, 100_000)).toMatchObject({ ok: false, why: expect.stringContaining('76s ago, over 75s') })
     expect(evaluate(at({ pricedAt: 50_000, statsAt: 80_000 }), bot(), DEFAULT_ACCOUNT, g({}))).not.toMatchObject({ gate: 'stale_numbers' })
   })
 
   it('refuses the fallback formula, an old chance, an old box score, or a time not given', () => {
     expect(freshNumbers({ liveModel: 'formula', pricedAt: 99_000, statsAt: 99_000 }, 100_000)).toMatchObject({ ok: false, why: expect.stringContaining('fallback') })
-    expect(freshNumbers({ liveModel: 'c2', pricedAt: 30_000, statsAt: 99_000 }, 100_000)).toMatchObject({ ok: false, why: expect.stringContaining('70s ago') })
+    expect(freshNumbers({ liveModel: 'c2', pricedAt: 20_000, statsAt: 99_000 }, 100_000)).toMatchObject({ ok: false, why: expect.stringContaining('80s ago') })
     expect(freshNumbers({ liveModel: 'c2', pricedAt: 99_000, statsAt: 50_000 }, 100_000)).toMatchObject({ ok: false, why: expect.stringContaining('box score 50s old, over 45s') })
     // 40s passes since 2026-12-12 (the limit went from 30s to 45s)
     expect(freshNumbers({ liveModel: 'c2', pricedAt: 99_000, statsAt: 60_000 }, 100_000)).toEqual({ ok: true })

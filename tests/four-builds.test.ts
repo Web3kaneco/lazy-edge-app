@@ -89,17 +89,23 @@ describe('every pregame pick', () => {
     clock: null, quotes: [{ venue: 'kalshi', contract: 'KXNBAGAME-99JAN01AAABBB-BBB', side: 'yes', ask: 0.6, askSize: 100, priceAgeS: 5 }], why: null, receivedAt: 0, startsAt: 10 * 60_000, pickOnly: true, ...over
   })
 
-  it('trades our pick whatever the chance or the price, one a game, a flat $5', () => {
+  // 2026-12-18: whatever the chance or the price, but never at a negative EV.
+  it('trades our pick at any chance or price with value, one a game, a flat $5', () => {
     const b = { ...starter(), enabled: true }
     expect(b).toMatchObject({ market: { phase: 'pregame' }, entry: { basis: 'pick', pickGapPp: null, priceBandC: [1, 99] }, size: { sizing: 'flat', maxTradeUsd: 5 }, guards: { oneEntryPerGame: true } })
-    expect(evaluate(pick({}), b, DEFAULT_ACCOUNT, ctx())).toMatchObject({ kind: 'trade', limitPriceC: 60 })
-    expect(evaluate(pick({ ourP: 0.93, quotes: [{ venue: 'kalshi', contract: 'KXNBAGAME-99JAN01AAABBB-BBB', side: 'yes', ask: 0.95, askSize: 100, priceAgeS: 5 }] }), b, DEFAULT_ACCOUNT, ctx())).toMatchObject({ kind: 'trade', limitPriceC: 95 })
-    expect(evaluate(pick({}), b, DEFAULT_ACCOUNT, ctx({ gameEntriesToday: 1 }))).toMatchObject({ gate: 'game_entered' })
+    expect(evaluate(pick({ ourP: 0.64 }), b, DEFAULT_ACCOUNT, ctx())).toMatchObject({ kind: 'trade', limitPriceC: 60 })
+    expect(evaluate(pick({}), b, DEFAULT_ACCOUNT, ctx())).toMatchObject({ kind: 'skip', gate: 'no_venue' })
+    expect(evaluate(pick({ ourP: 0.98, quotes: [{ venue: 'kalshi', contract: 'KXNBAGAME-99JAN01AAABBB-BBB', side: 'yes', ask: 0.95, askSize: 100, priceAgeS: 5 }] }), b, DEFAULT_ACCOUNT, ctx())).toMatchObject({ kind: 'trade', limitPriceC: 95 })
+    expect(evaluate(pick({ ourP: 0.64 }), b, DEFAULT_ACCOUNT, ctx({ gameEntriesToday: 1 }))).toMatchObject({ gate: 'game_entered' })
   })
 
   it('the honest chance never moves the pick to the other team', () => {
     const b = { ...starter(), enabled: true }
-    expect(evaluate(pick({ ourP: 0.48, rawP: 0.56, honestNotes: ['your favorite moneyline plays won less'] }), b, DEFAULT_ACCOUNT, ctx()).kind).toBe('trade')
+    // Below the price it is not bought, but it is refused on value, not
+    // turned into a pick on the other team.
+    const d = evaluate(pick({ ourP: 0.48, rawP: 0.56, honestNotes: ['your favorite moneyline plays won less'] }), b, DEFAULT_ACCOUNT, ctx())
+    expect(d).toMatchObject({ kind: 'skip', gate: 'no_venue' })
+    expect(evaluate(pick({ ourP: 0.48, rawP: 0.56, quotes: [{ venue: 'kalshi', contract: 'KXNBAGAME-99JAN01AAABBB-BBB', side: 'yes', ask: 0.4, askSize: 100, priceAgeS: 5 }] }), b, DEFAULT_ACCOUNT, ctx())).toMatchObject({ kind: 'trade', side: 'yes', limitPriceC: 40 })
   })
 })
 

@@ -15,8 +15,10 @@ export async function api<T = any>(path: string, query: Record<string, string | 
     .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
     .join('&')
   try {
-    // A POST here only prices; it places nothing.
-    return await requestJson<T>(`${API_BASE}${path}${qs ? `?${qs}` : ''}`, { headers: { Authorization: `Bearer ${key}` }, ...(post !== undefined ? { method: 'POST', body: post } : {}) })
+    // A POST here only prices; it places nothing. 10s and one retry (was 15s
+    // and two, so one hung read could hold the engine about 46s): the props
+    // slate's slowest 1 in 100 reads took 3.6s from 12-20 to 12-23.
+    return await requestJson<T>(`${API_BASE}${path}${qs ? `?${qs}` : ''}`, { headers: { Authorization: `Bearer ${key}` }, timeoutMs: 10_000, retries: 1, ...(post !== undefined ? { method: 'POST', body: post } : {}) })
   } catch (err) {
     // A 402 means the plan is not active right now; the same key works again
     // as soon as it is (agent guide, Account).
@@ -58,6 +60,7 @@ export const lazyedge = {
   // the line tracker (combos/lines.ts).
   nflProps: () => api<any>('/v1/nfl/props'),
   nflBoard: (gameId: string) => api<any>(`/v1/nfl/board/${encodeURIComponent(gameId)}`, { ranked_only: true }),
+  nflLive: () => api<any>('/v1/nfl/live'),
   nflLivePlays: () => api<any>('/v1/nfl/live-plays', { include_props: true }),
   // Every player's stat in play with the live Kalshi ladder (the speed lane).
   nflLiveProps: () => api<any>('/v1/nfl/live-props'),

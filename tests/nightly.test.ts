@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { grade, missedContract, nightlyReport, propQuarterSection, seenPlays, tally, uniquePlays, type NightMissed, type NightTicket } from '../src/main/report/nightly'
+import { grade, missedContract, nightlyReport, propQuarterSection, seenPlays, smallWinsSection, tally, uniquePlays, type NightMissed, type NightTicket } from '../src/main/report/nightly'
 
 // Made up, in the shape of the app's ledger and missed files.
 const at = (h: number, day = 2): number => new Date(2099, 1, day, h).getTime()
@@ -74,6 +74,25 @@ describe('the night', () => {
     expect(md).toContain('| novig:stale | 1 |')
     expect(md).toContain('Plays that reached a bot with no contract (an error to fix): 1, b2 1.')
     expect(md).toContain('* Bot One: market.venues kalshi -> kalshi/novig')
+  })
+})
+
+describe('small wins and partial fills', () => {
+  const day = (t: { createdAt: number }): string => new Date(t.createdAt).getDate() === 2 ? '2099-02-02' : '2099-02-01'
+  it('bands by what a win pays, counts wins to cover a miss, and lists tonight misses', () => {
+    const md = smallWinsSection([
+      // 5 at 88c pays $0.60 to win; three wins and a miss of $4.40.
+      ticket({ filledContracts: 5, avgFillC: 88, pnlUsd: 0.6 }), ticket({ filledContracts: 5, avgFillC: 88, pnlUsd: 0.6 }),
+      ticket({ filledContracts: 5, avgFillC: 88, pnlUsd: 0.6, createdAt: at(20, 1) }),
+      ticket({ filledContracts: 5, avgFillC: 88, pnlUsd: -4.4, title: 'X under 14.5 points' }),
+      // Asked for 8, got 1: a partial fill.
+      ticket({ filledContracts: 1, avgFillC: 61, contracts: 8, pnlUsd: -0.61, title: 'Y under 9.5 rebounds' }),
+      ticket()
+    ], '2099-02-02', day).join('\n')
+    expect(md).toContain('| $0.50 to $1 | 4 | 3-1 | 75% | 88c | $18 | +$1.80 | -$4.40 | -$2.60 | $0.60 | $4.40 | 7.3 | 2-1 -$3.20 |')
+    expect(md).toContain('Partial fills, the book giving under half of what the bot asked: 1 tonight for -$0.61 on $0.61 staked; 1 on record for -$0.61.')
+    expect(md).toContain('| Bot One | X under 14.5 points | 5 at 88c | $0.60 | -$4.40 |')
+    expect(md).toContain('| Bot One | Y under 9.5 rebounds | 1 at 61c (asked 8) | $0.39 | -$0.61 |')
   })
 })
 

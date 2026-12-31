@@ -1,3 +1,14 @@
 # Folders kept out of source archives.
 internal/ export-ignore
 CLAUDE.md export-ignore
+# Our own research scripts, which read outside score feeds. Nobody needs them
+# to build or run the app.
+scripts/cup-totals.cjs export-ignore
+scripts/seasonData.ts export-ignore
+scripts/nightly.ts export-ignore
+scripts/nightly.rolldown.mjs export-ignore
+scripts/prop-trades.cjs export-ignore
+scripts/second-half-unders.cjs export-ignore
+scripts/edges.cjs export-ignore
+# How we test and decide what to trade: ours, not the app's.
+docs/EDGE-RULES.md export-ignore

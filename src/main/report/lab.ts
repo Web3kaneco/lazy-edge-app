@@ -1,7 +1,7 @@
 // The strategy lab (2026-12-03: "many strategies all at once, and then
 // how to decide when to deploy each one"): every in-game NBA moneyline
 // strategy replayed on Kalshi's minute prices for both teams over the whole
-// season, at the real ask and bid with both fees, beside ESPN's quarter times
+// season, at the real ask and bid with both fees, beside the score feed's quarter times
 // and score. Pure: scripts/seasonData.ts collects the games.
 //
 // The bar a strategy must clear before it goes to paper is set here, so the

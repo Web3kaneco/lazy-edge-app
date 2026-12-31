@@ -46,6 +46,23 @@ export function kalshiTwin(signal: { quotes: readonly { venue: string; contract:
   return signal.quotes.find((q) => q.venue === 'kalshi' && q.side === d.side)?.contract ?? null
 }
 
+// The held position that is this very bet under another name, or null: the
+// same contract and side, or the other team's game winner on the other side
+// (YES on IND wins is NO on TEN wins). Spread rungs are left out on purpose:
+// "IND by over 3.5" and "TEN not by over 6.5" lean the same way but pay on
+// different scores. On 2026-12-20 a pregame bot bought IND wins on Novig and
+// NO TEN wins on Kalshi, one bet twice, and both lost.
+export function sameBetAs(p: Position, held: readonly Position[]): Position | null {
+  const isGame = (c: string): boolean => /GAME$/.test(c.toUpperCase().split('-')[0] ?? '')
+  return held.find((h) => {
+    if (h.contract.toUpperCase() === p.contract.toUpperCase()) return h.side === p.side
+    if (!isGame(h.contract) || !isGame(p.contract) || gameCode(h.contract) !== gameCode(p.contract)) return false
+    const x = stanceOf(h.contract)
+    const y = stanceOf(p.contract)
+    return Boolean(x?.team && y?.team && x.team !== y.team && h.side !== p.side)
+  }) ?? null
+}
+
 // The held position this one would bet against, or null.
 export function opposedBy(p: Position, held: readonly Position[]): Position | null {
   return held.find((h) => opposes(p, h)) ?? null

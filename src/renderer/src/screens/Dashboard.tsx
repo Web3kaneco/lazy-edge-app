@@ -1,4 +1,5 @@
 import { outcomeWords } from '@shared/gatewords'
+import { detailWords } from '@shared/reasons'
 import { useEffect, useState, type HTMLAttributes } from 'react'
 import { tradingDay } from '@shared/day'
 import { choiceLine, choiceSummary, venueChoice, venueRecord, type RewardMonth, type VenueTicket } from '@shared/venuerecord'
@@ -91,15 +92,15 @@ export function Dashboard({ engine, onSendDay }: { engine: EngineState | null; o
           <p className="muted">Nothing yet. Create a bot, switch it on, and start the engine.</p>
         ) : (
           <table>
-            <thead><tr><th>When</th><th>Bot</th><th>Signal</th><th>Outcome</th><th>Detail</th></tr></thead>
+            <thead><tr><th>When</th><th>Bot</th><th>Signal</th><th>Outcome</th><th>Why</th></tr></thead>
             <tbody>
               {engine.recent.slice(0, 80).map((r, i) => (
                 <tr key={i}>
                   <td className="mono small muted">{new Date(r.at).toLocaleTimeString()}</td>
                   <td>{r.botName}</td>
                   <td>{r.title}</td>
-                  <td className={`small ${r.outcome.startsWith('skip') || r.outcome === 'cancelled' ? 'muted' : r.outcome === 'rejected' || r.outcome.endsWith('error') || r.outcome.endsWith('failed') ? 'bad' : 'good'}`}>{outcomeWords(r.outcome)}</td>
-                  <td className="small muted">{r.detail}</td>
+                  <td className={`small ${r.outcome.startsWith('skip') || r.outcome === 'cancelled' ? 'muted' : r.outcome === 'rejected' || r.outcome.endsWith('error') || r.outcome.endsWith('failed') ? 'bad' : 'good'}`}>{r.outcome.startsWith('skip') ? 'Skipped' : outcomeWords(r.outcome)}</td>
+                  <td className="small muted">{detailWords(r.outcome, r.detail)}</td>
                 </tr>
               ))}
             </tbody>

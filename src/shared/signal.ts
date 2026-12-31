@@ -56,6 +56,10 @@ export interface Signal {
   receivedAt: number
   // "AWAY @ HOME" when the source names the teams; the Board groups by game.
   matchup?: string | null
+  // The score on the feed's row, NBA only, for the candidate log (2026-12-21).
+  score?: { home: number | null; away: number | null }
+  // When the live requote read this signal's books; missing before it.
+  bookReadAt?: number
   // From /v1/nfl/live-plays, the API's hot plays rule.
   hot?: boolean
   // The team a moneyline or spread play backs (2026-11-17). lead is its
@@ -77,7 +81,7 @@ export interface Signal {
   // its poller last wrote his box line (updated_at), pricedAt when c2 worked
   // out his chance (c2_priced_at), both epoch ms; liveModel c2 or formula;
   // minutes his minutes so far. Missing or null when the feed gives none.
-  prop?: { line: number; soFar: number | null; over: boolean; teamLead: number | null; rank?: number | null; player?: string; stat?: 'pts' | 'reb' | 'ast' | '3pm'; statsAt?: number | null; pricedAt?: number | null; liveModel?: string | null; minutes?: number | null; mean?: number | null; estFrom?: number | null; rungs?: { line: number; pOver: number; ticker?: string }[] | null; exactRung?: boolean }
+  prop?: { line: number; soFar: number | null; over: boolean; teamLead: number | null; rank?: number | null; player?: string; stat?: 'pts' | 'reb' | 'ast' | '3pm'; statsAt?: number | null; pricedAt?: number | null; liveModel?: string | null; minutes?: number | null; mean?: number | null; estFrom?: number | null; rungs?: { line: number; pOver: number; ticker?: string }[] | null; exactRung?: boolean; athleteId?: string | null; build?: string | null; chanceSource?: string | null; restMin?: number | null; ratePerMin?: number | null }
   // What happened just before the play (shared/trail.ts), set on the live
   // requote. Recorded only; no gate reads it.
   trail?: Trail
@@ -172,6 +176,15 @@ export interface PlayTags {
   // True when that rung's chance came from the feed's own ladder rather than
   // the estimate.
   propExact?: boolean
+  // From 2026-12-21, for the backtests team's trade by trade join: the
+  // player's athlete id, the live model's build and what priced the
+  // chance (sim_runs, sim_curve or formula), where the feed sends them.
+  propAthleteId?: string
+  liveBuild?: string
+  propSource?: string
+  // The book on our side when the order went in, in cents. Set on the
+  // ticket from the route quote, never from the signal.
+  book?: { askC: number | null; bidC: number | null; askSize?: number | null }
   // From 0.9.2: the feed's own chance when the honest chance was lower. ourP
   // is then the honest one the trade was taken on.
   rawP?: number | null
@@ -194,7 +207,7 @@ export function playTags(s: Signal): PlayTags {
     ...(s.pickChanged === undefined ? {} : { pickChanged: s.pickChanged }),
     secondsLeft: s.phase === 'live' ? s.clock?.secondsRemaining ?? null : null,
     marketP: s.marketP,
-    ...(s.prop ? { propLine: s.prop.line, propSoFar: s.prop.soFar, propOver: s.prop.over, propTeamLead: s.prop.teamLead, propRank: s.prop.rank ?? null, ...(s.prop.estFrom != null ? { propFrom: s.prop.estFrom, ...(s.prop.exactRung ? { propExact: true } : {}) } : {}) } : {}),
+    ...(s.prop ? { propLine: s.prop.line, propSoFar: s.prop.soFar, propOver: s.prop.over, propTeamLead: s.prop.teamLead, propRank: s.prop.rank ?? null, ...(s.prop.estFrom != null ? { propFrom: s.prop.estFrom, ...(s.prop.exactRung ? { propExact: true } : {}) } : {}), ...(s.prop.athleteId ? { propAthleteId: s.prop.athleteId } : {}), ...(s.prop.build ? { liveBuild: s.prop.build } : {}), ...(s.prop.chanceSource ? { propSource: s.prop.chanceSource } : {}) } : {}),
     ...(s.rawP != null && s.rawP !== s.ourP ? { rawP: s.rawP } : {}),
     ...(s.trail ? { trail: s.trail } : {}),
     ...(s.comeback || s.runOnly ? { run: { down: s.team?.lead == null ? null : -s.team.lead, coverP: s.comeback?.coverP ?? null, winP: s.comeback?.winP ?? null, tier: s.comeback?.tier ?? null, momentum: s.momentum?.state ?? null, velocity: s.momentum?.velocity ?? null, ...(s.runOnly ? { runPts: s.runPts ?? null } : {}) } } : {})
@@ -211,4 +224,6 @@ export interface BotVerdict {
   outcome: 'take' | 'skip' | 'holding'
   gate: string | null
   detail: string
+  // Why the bot takes it, in words (shared/reasons.ts).
+  reason?: string
 }

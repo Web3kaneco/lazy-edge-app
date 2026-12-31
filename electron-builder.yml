@@ -5,8 +5,13 @@ directories:
   output: dist
   buildResources: build
 files:
-  - out/**/*
+  - out/main/**/*
+  - out/preload/**/*
+  - out/renderer/**/*
   - package.json
+# Only the three compiled folders ship. Before 0.11.0-beta.7 everything under
+# out/ was packed, and the screenshot kit's throwaway profile (out/shots-profile,
+# starter bots only) rode along in the app.
 asar: true
 win:
   target:

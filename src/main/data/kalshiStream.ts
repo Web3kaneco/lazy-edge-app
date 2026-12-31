@@ -14,8 +14,11 @@ import type { KalshiVenue } from '../venues/kalshi'
 import { KalshiWire, type StreamAccept, type StreamRfq, type WireChannel, type WireEvent } from './kalshiWire'
 
 export type { StreamAccept, StreamRfq } from './kalshiWire'
-export interface Top { bidC: number | null; askC: number | null; askSize: number | null; at: number }
+// bidSize is the size at the yes bid, so the size at the NO ask (2026-12-24).
+export interface Top { bidC: number | null; askC: number | null; askSize: number | null; bidSize?: number | null; at: number }
 const HISTORY_MS = 120_000
+const WATCH_MS = 15_000
+export const QUIET_RECONNECT_MS = 60_000
 const CHANNEL_WORDS: Record<WireChannel, string> = { ticker: 'live prices', communications: 'combo requests' }
 const clock = (at: number): string => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 
@@ -54,10 +57,32 @@ export class KalshiStream {
     this.wanted = true
     this.transport ??= this.makeTransport()
     this.connect()
+    this.watchdog ??= setInterval(() => this.checkQuiet(), WATCH_MS)
+  }
+
+  // An open socket that has gone silent is dropped and opened again (12-21:
+  // prices stopped at 8:19 AM with nothing to reconnect, and every price that
+  // night was read over the web, cycles 18 to 29s instead of about 2s).
+  // Kalshi's price channel carries every market on the exchange, so a minute
+  // with no message at all is a dead connection, not a quiet market.
+  private watchdog: ReturnType<typeof setInterval> | null = null
+  checkQuiet(now = Date.now()): boolean {
+    if (!this.wanted || !this.isOpen || !this.transport) return false
+    const heard = Math.max(this.lastMessageAt ?? 0, this.connectedAt ?? 0)
+    if (now - heard <= QUIET_RECONNECT_MS) return false
+    this.problem = `No prices from Kalshi for ${Math.round((now - heard) / 1000)}s at ${clock(now)}; reconnecting.`
+    this.transport.close()
+    this.isOpen = false
+    this.connectedAt = null
+    this.tops.clear()
+    this.retry()
+    return true
   }
 
   stop(): void {
     this.wanted = false
+    if (this.watchdog) clearInterval(this.watchdog)
+    this.watchdog = null
     if (this.retryTimer) clearTimeout(this.retryTimer)
     this.transport?.close()
     this.isOpen = false
@@ -138,7 +163,9 @@ export class KalshiStream {
         this.isOpen = true
         this.connectedAt = Date.now()
         this.problem = null
-        this.retryMs = 2000
+        // The wait before the next try goes back to two seconds only once
+        // prices arrive ('tops'): a socket that opens and is dropped again
+        // keeps backing off toward a minute instead of looping every 2s.
         return
       case 'close':
         this.isOpen = false
@@ -166,8 +193,9 @@ export class KalshiStream {
         return
       case 'tops':
         this.lastMessageAt = e.at
-        for (const [t, bidC, askC, askSize, at] of e.rows) {
-          const top: Top = { bidC, askC, askSize, at }
+        this.retryMs = 2000
+        for (const [t, bidC, askC, askSize, at, bidSize] of e.rows) {
+          const top: Top = { bidC, askC, askSize, bidSize: bidSize ?? null, at }
           this.tops.set(t, top)
           const h = this.hist.get(t) ?? []
           h.push(top)

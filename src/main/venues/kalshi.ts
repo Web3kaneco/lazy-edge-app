@@ -13,12 +13,18 @@ import type { ContractSide } from '@shared/signal'
 import { HttpError, requestJson } from '../data/http'
 import type { TradeDecision, VenueState } from '../rules/gates'
 import { kalshiFee } from '../rules/fees'
-import { countFp, fairSettlement } from '@shared/exits'
+import { countFp, fairSettlement, marketSettlement } from '@shared/exits'
 import type { KalshiCredit } from '@shared/venuerecord'
 import { kalshiPositions, type VenuePosition } from '@shared/opentrades'
 import { eventMarketList } from '../data/nflkalshi'
 import { vault } from '../store/vault'
 import { type OrderUpdate, type PlaceResult, type Quote, type SellOrder, type Venue } from './types'
+
+// Public reads inside the engine's cycle, short so one that hangs cannot hold
+// every bot (2026-12-24 review: 15s and two retries could cost about 46s).
+// A book read sits in front of an order, so it is the shortest.
+const BOOK_READ = { timeoutMs: 5_000, retries: 1 }
+const FEED_READ = { timeoutMs: 8_000, retries: 1 }
 
 const HOSTS = {
   production: 'https://api.elections.kalshi.com',
@@ -179,7 +185,7 @@ export class KalshiVenue implements Venue {
   private pem: string | null = null
   private balance: { usd: number; equity: number; at: number } | null = null
   private shards = new Map<string, { idx: number | null; at: number }>()
-  private shardFail = new Map<number, number>()
+  private shardFail = new Map<number, { at: number; needC: number }>()
   // When Kalshi last refused an order for balance. New orders wait
   // CASH_HOLD_MS after it instead of being sent again every cycle (2026-11-21:
   // 313 refused orders in under two hours).
@@ -229,13 +235,13 @@ export class KalshiVenue implements Venue {
   }
 
   async quote(ticker: string, side: ContractSide): Promise<Quote | null> {
-    const res = await requestJson<Record<string, any>>(`${this.host}${PREFIX}/markets/${encodeURIComponent(ticker)}/orderbook`)
+    const res = await requestJson<Record<string, any>>(`${this.host}${PREFIX}/markets/${encodeURIComponent(ticker)}/orderbook`, BOOK_READ)
     return kalshiAsk(res, side)
   }
 
   // Both sides from one read of the book.
   async quoteBoth(ticker: string): Promise<{ yes: Quote; no: Quote }> {
-    const res = await requestJson<Record<string, any>>(`${this.host}${PREFIX}/markets/${encodeURIComponent(ticker)}/orderbook`)
+    const res = await requestJson<Record<string, any>>(`${this.host}${PREFIX}/markets/${encodeURIComponent(ticker)}/orderbook`, BOOK_READ)
     return { yes: kalshiAsk(res, 'yes'), no: kalshiAsk(res, 'no') }
   }
 
@@ -243,7 +249,7 @@ export class KalshiVenue implements Venue {
   // bid at this price joins the back of. Null when the book cannot be read.
   async queueAhead(ticker: string, side: ContractSide, priceC: number): Promise<number | null> {
     try {
-      const res = await requestJson<Record<string, any>>(`${this.host}${PREFIX}/markets/${encodeURIComponent(ticker)}/orderbook`)
+      const res = await requestJson<Record<string, any>>(`${this.host}${PREFIX}/markets/${encodeURIComponent(ticker)}/orderbook`, BOOK_READ)
       return kalshiQueue(res, side, priceC)
     } catch {
       return null
@@ -319,9 +325,13 @@ export class KalshiVenue implements Venue {
   // fails closed on every doubt.
   private async ensureShardFunded(shard: number | null, needC: number): Promise<string | null> {
     if (shard === null) return null
+    // A failure holds back for ten minutes only orders as large as the one that
+    // failed; a smaller one reads the cash again (2026-12-20: after one
+    // order failed, hundreds of smaller ones the shard could cover were refused
+    // unread).
     const lastFail = this.shardFail.get(shard)
-    if (lastFail && Date.now() - lastFail < 600_000) return shard === 0 ? null : `shard ${shard} funding failed recently`
-    const fail = (why: string): string | null => { this.shardFail.set(shard, Date.now()); return shard === 0 ? null : why }
+    if (lastFail && Date.now() - lastFail.at < 600_000 && needC >= lastFail.needC) return shard === 0 ? null : `shard ${shard} funding failed recently`
+    const fail = (why: string): string | null => { this.shardFail.set(shard, { at: Date.now(), needC }); return shard === 0 ? null : why }
 
     // Every shard's cash from one read; without the breakdown, the target and
     // the other shards seen on markets, one read each.
@@ -400,8 +410,34 @@ export class KalshiVenue implements Venue {
     } catch (err) {
       const msg = (err as Error).message
       if (/insufficient_balance/.test(msg)) { this.cashShortAt = Date.now(); this.balance = null }
-      return reject(msg)
+      // A timeout or a server error may still have landed, and a second try
+      // with the same client id answers order_already_exists (2026-12-24
+      // review: a lost answer was once recorded rejected and never looked at
+      // again). Those are looked up by the client id before calling it failed;
+      // what is found is recorded as it stands, and reconcile reads it on.
+      // order_in_progress (Kalshi changelog 2026-12-24) is the same client id
+      // still being placed: looked up the same way.
+      const exists = err instanceof HttpError && /order_already_exists|order_in_progress/.test(err.body)
+      if (err instanceof HttpError && err.status < 500 && !exists) return reject(msg)
+      return this.lookUpPlaced(order, msg)
     }
+  }
+
+  private async lookUpPlaced(order: TradeDecision, msg: string): Promise<PlaceResult> {
+    // A list read that fails is tried again; only a list read to the end that
+    // does not hold it says not placed.
+    let id: string | null = null
+    let read = false
+    for (let i = 0; i < 3 && !read; i++) {
+      await new Promise((r) => setTimeout(r, 1500))
+      try { id = await this.findOrder(order.contract, order.idempotencyKey); read = true } catch { /* tried again */ }
+    }
+    if (!id) return { ok: false, venueOrderId: null, status: 'rejected', filledContracts: 0, avgFillC: null, feeUsd: 0, error: `${read ? 'not confirmed' : 'unknown, the order list could not be read'}: ${msg.slice(0, 120)}` }
+    this.balance = null
+    const u = await this.status(id, { contract: order.contract, side: order.side }).catch(() => null)
+    // Not read back yet: kept as resting under its id, so reconcile reads it.
+    if (!u) return { ok: true, venueOrderId: id, status: 'resting', filledContracts: 0, avgFillC: null, feeUsd: 0, error: null }
+    return { ok: true, venueOrderId: id, status: u.status, filledContracts: u.filledContracts, avgFillC: u.avgFillC, feeUsd: u.feeUsd ?? 0, error: null }
   }
 
   // Sells a held position. The V2 book trades YES only, so selling YES is an
@@ -472,6 +508,19 @@ export class KalshiVenue implements Venue {
     return out
   }
 
+  // Up to 100 markets' settlements in one public read: 'yes' or 'no', a fair
+  // price for one YES (0 to 1), or null while the market is still open. A
+  // ticker Kalshi did not send back is left out, so the caller reads it alone
+  // (12-19: one read per open ticket, two for every open market, made 60 to
+  // 160 second cycles with 300 paper tickets open).
+  async settlements(tickers: string[]): Promise<Map<string, 'yes' | 'no' | number | null>> {
+    const out = new Map<string, 'yes' | 'no' | number | null>()
+    if (!tickers.length) return out
+    const res = await requestJson<{ markets?: Record<string, unknown>[] }>(`${this.host}${PREFIX}/markets?limit=100&tickers=${tickers.slice(0, 100).map(encodeURIComponent).join(',')}`)
+    for (const m of res.markets ?? []) out.set(String(m.ticker), marketSettlement(m))
+    return out
+  }
+
   async market(ticker: string): Promise<Record<string, unknown> | null> {
     const res = await requestJson<{ market?: Record<string, unknown> }>(`${this.host}${PREFIX}/markets/${encodeURIComponent(ticker)}`).catch(() => null)
     return res?.market ?? null
@@ -491,10 +540,12 @@ export class KalshiVenue implements Venue {
     if (kept && Date.now() - kept.at < maxAgeMs) return kept.markets
     let markets: unknown[] | null = null
     try {
-      const res = await requestJson<{ markets?: unknown[]; event?: { markets?: unknown[] } }>(`${this.host}${PREFIX}/events/${encodeURIComponent(eventTicker)}?with_nested_markets=true`)
+      const res = await requestJson<{ markets?: unknown[]; event?: { markets?: unknown[] } }>(`${this.host}${PREFIX}/events/${encodeURIComponent(eventTicker)}?with_nested_markets=true`, FEED_READ)
       markets = eventMarketList(res)
     } catch { markets = null }
-    this.eventCache.set(eventTicker, { at: Date.now(), markets })
+    // A failed read is tried again in 30s, not kept for maxAgeMs (2026-12-24
+    // review: one failure left an event's props unmatched for 10 minutes).
+    this.eventCache.set(eventTicker, { at: markets === null ? Date.now() - Math.max(0, maxAgeMs - 30_000) : Date.now(), markets })
     return markets
   }
 

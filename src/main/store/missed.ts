@@ -10,8 +10,11 @@
 // One line per bot, play, gate and quarter per trading day: a play passed
 // over in Q2 and again in Q3 is seen twice, at two different prices. A day's
 // file stops at MAX_LINES so a busy slate can never fill the disk.
+// Rows are held and written every two seconds off the engine's cycle, as the
+// candidate log is (2026-12-24 review: a new quarter was thousands of disk
+// writes one at a time inside the cycle).
 import { app } from 'electron'
-import { appendFileSync, mkdirSync } from 'node:fs'
+import { appendFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tradingDay } from '@shared/day'
 import { playTags, type PlayTags, type Signal } from '@shared/signal'
@@ -33,6 +36,32 @@ const dir = (): string => join(app.getPath('userData'), 'missed')
 let day = ''
 let seen = new Set<string>()
 let lines = 0
+const FLUSH_MS = 2000
+const pending = new Map<string, string[]>()
+let timer: ReturnType<typeof setTimeout> | null = null
+let writing: Promise<void> = Promise.resolve()
+
+function flush(): void {
+  timer = null
+  const batch = [...pending.entries()]
+  pending.clear()
+  writing = writing.then(async () => {
+    try {
+      await mkdir(dir(), { recursive: true })
+      for (const [d, rows] of batch) await appendFile(join(dir(), `${d}.jsonl`), rows.join(''))
+    } catch {
+      // A record that cannot be written never stops trading.
+    }
+  })
+}
+
+function hold(d: string, row: unknown): void {
+  const rows = pending.get(d) ?? []
+  rows.push(`${JSON.stringify(row)}\n`)
+  pending.set(d, rows)
+  lines++
+  timer ??= setTimeout(flush, FLUSH_MS)
+}
 
 // A combo the bot looked at and what became of it (2026-11-23: no combo had
 // ever traded, and the only record of why was the screen's list, cleared on
@@ -61,13 +90,7 @@ export const missed = {
       type: 'combo', at: now, botId, key, outcome, detail, chance: pick.chance ?? null, legsPriceC: pick.legsPriceC ?? null,
       legs: pick.legs.map((l) => ({ contract: l.contract, side: l.side, title: l.title, ourP: l.ourP ?? null, askC: l.askC ?? null }))
     }
-    try {
-      mkdirSync(dir(), { recursive: true })
-      appendFileSync(join(dir(), `${d}.jsonl`), `${JSON.stringify(row)}\n`)
-      lines++
-    } catch {
-      // A record that cannot be written never stops trading.
-    }
+    hold(d, row)
   },
 
   note(botId: string, s: Signal, gate: string, detail: string, now = Date.now()): void {
@@ -79,12 +102,8 @@ export const missed = {
     if (seen.has(key)) return
     seen.add(key)
     const row: MissedPlay = { at: now, botId, gate, detail, signalKey: s.key, gameId: s.gameId, title: s.title, play }
-    try {
-      mkdirSync(dir(), { recursive: true })
-      appendFileSync(join(dir(), `${d}.jsonl`), `${JSON.stringify(row)}\n`)
-      lines++
-    } catch {
-      // A record that cannot be written never stops trading.
-    }
-  }
+    hold(d, row)
+  },
+  // Tests only: write what is held now.
+  async flushNow(): Promise<void> { if (timer) { clearTimeout(timer); flush() } await writing }
 }

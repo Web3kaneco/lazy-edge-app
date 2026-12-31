@@ -73,3 +73,15 @@ describe('a fair price settlement (2026-12-10, a player who never took the court
     expect(positionPnl({ filledContracts: 10, avgFillC: 40, feeUsd: 0, side: 'yes' }, 0.74)).toBeCloseTo(3.4, 2)
   })
 })
+
+describe('one market read settles a ticket (2026-12-19: two reads per open market slowed the engine)', () => {
+  it('gives yes, no, a fair price, or null while open', async () => {
+    const { marketSettlement } = await import('../src/shared/exits')
+    expect(marketSettlement({ status: 'finalized', result: 'yes' })).toBe('yes')
+    expect(marketSettlement({ status: 'settled', result: 'no' })).toBe('no')
+    expect(marketSettlement({ status: 'finalized', result: 'scalar', settlement_value_dollars: '0.7400' })).toBe(0.74)
+    expect(marketSettlement({ status: 'active', result: '' })).toBeNull()
+    expect(marketSettlement({ status: 'closed', result: '' })).toBeNull()
+    expect(marketSettlement(null)).toBeNull()
+  })
+})

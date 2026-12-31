@@ -160,6 +160,16 @@ export function fairSettlement(m: Record<string, unknown> | undefined | null): n
   return Number.isFinite(v) && v >= 0 && v <= 1 ? v : null
 }
 
+// A Kalshi market read as a settlement: 'yes' or 'no', a fair price for one
+// YES, or null while it is still open.
+export function marketSettlement(m: Record<string, unknown> | undefined | null): 'yes' | 'no' | number | null {
+  if (!m) return null
+  const st = String(m.status ?? '').toLowerCase()
+  if (!['settled', 'finalized', 'determined'].includes(st)) return null
+  const result = String(m.result ?? '').toLowerCase()
+  return result === 'yes' || result === 'no' ? result : fairSettlement(m)
+}
+
 interface Position { filledContracts: number; avgFillC: number | null; feeUsd: number; side: 'yes' | 'no'; exit?: TicketExit | null }
 
 // Profit and loss after every fee: what was sold at its exit price, and what

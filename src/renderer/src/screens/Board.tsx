@@ -1,10 +1,11 @@
 import { EDGE_CLASS, edgeGrade, missingEdgeWhy, THIN_UNDER_PP } from '@shared/edgegrade'
 import { laneName, phaseName } from '@shared/gatewords'
+import { skipWords } from '@shared/reasons'
 import { useMemo, useState } from 'react'
 import type { BotVerdict, Signal } from '@shared/signal'
 import { playRisk, playRiskLine, playRiskShort } from '@shared/risk'
 import { useBoard, type EngineState } from '../api'
-import { GATES, labelName, tip } from '../glossary'
+import { labelName, tip } from '../glossary'
 import { Tip } from '../ui'
 
 type Show = 'tradeable' | 'taking' | 'all'
@@ -199,9 +200,8 @@ function Play({ s, game, verdicts, info }: { s: Signal; game: string; verdicts: 
 
 function Verdict({ v }: { v: BotVerdict }) {
   const off = v.enabled ? '' : ' (off)'
-  if (v.outcome === 'take') return <span className="verdict take has-tip" data-tip={v.detail || undefined}>{v.botName}{off} takes it</span>
+  if (v.outcome === 'take') return <span className="verdict take has-tip" data-tip={v.detail || undefined}>{v.botName}{off} takes it{v.reason ? `: ${v.reason}` : ''}</span>
   if (v.outcome === 'holding') return <span className="verdict holding">{v.botName}{off} holds it</span>
-  const reason = (v.gate && GATES[v.gate]) || v.gate || 'skipped'
-  return <span className="verdict has-tip" data-tip={v.detail || reason}>{v.botName}{off}: {reason}</span>
+  return <span className="verdict">{v.botName}{off}: {skipWords(v.gate, v.detail)}</span>
 }
 

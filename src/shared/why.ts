@@ -3,6 +3,7 @@
 // The facts come from the bot, the engine, this cycle's verdicts (which
 // include the settings checks the ledger leaves out) and today's skips. The
 // AI may phrase them; without it these lines are the answer.
+import { skipWords } from './reasons'
 import type { BotSettings } from './schema'
 
 export interface WhyInput {
@@ -46,13 +47,14 @@ export function whyFacts(w: WhyInput): WhyFacts {
     if (detail && e.examples.length < 3 && !e.examples.includes(detail)) e.examples.push(detail)
     tally.set(gate, e)
   }
-  for (const v of w.verdicts) if (v.outcome === 'skip' && v.gate) count(v.gate, v.detail)
+  for (const v of w.verdicts) if (v.outcome === 'skip' && v.gate) count(v.gate, v.detail && skipWords(v.gate, v.detail))
   const fromCycle = new Set(tally.keys())
   const today = new Map<string, { n: number; examples: string[] }>()
   for (const s of w.skipsToday) {
     const e = today.get(s.gate) ?? { n: 0, examples: [] }
     e.n++
-    if (s.detail && e.examples.length < 3 && !e.examples.includes(s.detail)) e.examples.push(s.detail)
+    const said = s.detail && skipWords(s.gate, s.detail)
+    if (said && e.examples.length < 3 && !e.examples.includes(said)) e.examples.push(said)
     today.set(s.gate, e)
   }
   for (const [gate, e] of today) if (!fromCycle.has(gate)) tally.set(gate, e)

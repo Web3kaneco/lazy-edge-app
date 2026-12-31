@@ -66,6 +66,8 @@ export class RequestLog {
   private seen = new Set<string>()
   private waiting: Waiting[] = []
   private prices = new Map<string, { at: number; bidC: number; askC: number }>()
+  // Every sports request once, for the buyer list (combos/buyers.ts).
+  onRequest: ((r: StreamRfq) => void) | null = null
   // How many sports requests were written today, and from where.
   count = { live: 0, polled: 0 }
 
@@ -202,6 +204,7 @@ export class RequestLog {
     if (r.legs.length < 2 || r.legs.length > 12 || !r.legs.every((l) => isSportsLeg(l.contract))) return
     if (this.seen.has(r.id)) return
     this.seen.add(r.id)
+    this.onRequest?.(r)
     this.count[via]++
     this.status.sportsKept++
     const day = tradingDay(Date.now())

@@ -11,7 +11,9 @@ import WebSocket from 'ws'
 
 export interface StreamRfq { id: string; creatorId: string; market: string; contracts: number | null; targetUsd: number | null; createdAt: number; allowedMisses: number; legs: { contract: string; side: 'yes' | 'no' }[] }
 export interface StreamAccept { quoteId: string; rfqId: string; side: 'yes' | 'no' | null }
-export type TopRow = [ticker: string, bidC: number | null, askC: number | null, askSize: number | null, at: number]
+// bidSize last (2026-12-24): the size at the NO ask of an under, which the
+// stream did not keep before.
+export type TopRow = [ticker: string, bidC: number | null, askC: number | null, askSize: number | null, at: number, bidSize: number | null]
 export type WireChannel = 'ticker' | 'communications'
 export type WireEvent =
   | { t: 'open' }
@@ -105,7 +107,15 @@ export class KalshiWire {
     if (this.resubscribing.has(channel)) return
     // Five drops in ten minutes is no passing hiccup: said once, not retried.
     const recent = (this.tries.get(channel) ?? []).filter((t) => Date.now() - t < 600_000)
-    if (recent.length >= 5) { this.emit({ t: 'error', text: `Kalshi keeps dropping the ${channel} feed (${text}); it will be tried again on the next reconnect.` }); return }
+    if (recent.length >= 5) {
+      // Without live prices the socket is no use to the bots (12-21: prices
+      // stopped at 8:19 AM and nothing reconnected, so every price that night
+      // was read over the web and cycles ran 18 to 29s). The whole connection
+      // is dropped instead, and the stream reconnects after its wait.
+      this.emit({ t: 'error', text: `Kalshi keeps dropping the ${channel} feed (${text}); reconnecting.` })
+      if (channel === 'ticker') this.ws?.terminate()
+      return
+    }
     this.tries.set(channel, [...recent, Date.now()])
     this.resubscribing.add(channel)
     this.emit({ t: 'dropped', channel, text })
@@ -129,7 +139,7 @@ export class KalshiWire {
     if (type === 'ticker' && m.msg) {
       const t = String(m.msg.market_ticker ?? '')
       if (!/^KX(NFL|NBA)/.test(t)) return
-      this.rows.push([t, cents(m.msg.yes_bid_dollars), cents(m.msg.yes_ask_dollars), m.msg.yes_ask_size_fp === undefined ? null : Number(m.msg.yes_ask_size_fp), Number(m.msg.ts_ms) || Date.now()])
+      this.rows.push([t, cents(m.msg.yes_bid_dollars), cents(m.msg.yes_ask_dollars), m.msg.yes_ask_size_fp === undefined ? null : Number(m.msg.yes_ask_size_fp), Number(m.msg.ts_ms) || Date.now(), m.msg.yes_bid_size_fp === undefined ? null : Number(m.msg.yes_bid_size_fp)])
       return
     }
     if (type === 'rfq_created' && m.msg) { const rfq = readRfq(m.msg); if (rfq.id && rfq.market) this.emit({ t: 'rfq', rfq }); return }

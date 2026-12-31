@@ -23,10 +23,13 @@ import { HttpError, requestJson } from '../data/http'
 import type { TradeDecision, VenueState } from '../rules/gates'
 import { vault } from '../store/vault'
 import { NovigClient, novigHost, novigProblem, novigEnvironment } from './novig'
+import { novigHeaders, novigKey } from './novigSign'
 import type { OrderUpdate, PlaceResult, Quote, Venue } from './types'
 
 // The NBA prop market types Novig lists, by our stat names.
-export const NOVIG_PROP_TYPES = { pts: 'POINTS', reb: 'REBOUNDS', ast: 'ASSISTS' } as const
+// A parlay made on one of Novig's combo requests is kept as contract 'rfq:<id>'.
+export const RFQ_PREFIX = 'rfq:'
+export const NOVIG_PROP_TYPES ={ pts: 'POINTS', reb: 'REBOUNDS', ast: 'ASSISTS' } as const
 // Every catalog the bots can buy from: NBA props, and NBA and NFL game lines
 // (Novig's names, checked 2 December 2026; its moneyline is MONEY).
 export const NOVIG_CATALOGS: { league: 'NBA' | 'NFL'; type: string }[] = [
@@ -34,6 +37,12 @@ export const NOVIG_CATALOGS: { league: 'NBA' | 'NFL'; type: string }[] = [
   ...(['NBA', 'NFL'] as const).flatMap((league) => ['MONEY', 'SPREAD', 'TOTAL'].map((type) => ({ league, type })))
 ]
 const CATALOG_TTL_MS = 10 * 60_000
+// A market's book, read once for both its outcomes and kept two seconds; a
+// read that has not answered in three seconds is given up, never retried
+// (2026-12-18: about 60 Novig books were read one by one every cycle, 15s of
+// each cycle, and a slow read could hold a cycle 45s on the default retries).
+export const NOVIG_BOOK_TTL_MS = 2_000
+export const NOVIG_BOOK_TIMEOUT_MS = 3_000
 
 interface MarketInfo { marketId: string; outcomes: string[]; startsTs: number | null; pre: number | null; live: number | null }
 
@@ -173,10 +182,23 @@ export class NovigVenue implements Venue {
   async quote(outcomeId: string, _side: ContractSide): Promise<(Quote & { feeRate?: number | null }) | null> {
     const info = await this.marketOf(outcomeId)
     if (!info) return null
-    // The public book needs no key (GET /v3/public/catalog/markets/{id}/book).
-    const book = await requestJson<any>(`${novigHost()}/v3/public/catalog/markets/${encodeURIComponent(info.marketId)}/book?depth=5`)
+    const book = await this.book(info.marketId)
     const q = novigQuote(book, outcomeId)
     return q ? { ...q, feeRate: this.feeRateOf(info) } : null
+  }
+
+  private books = new Map<string, { at: number; read: Promise<any> }>()
+  private book(marketId: string): Promise<any> {
+    const now = Date.now()
+    const hit = this.books.get(marketId)
+    if (hit && now - hit.at < NOVIG_BOOK_TTL_MS) return hit.read
+    // The public book needs no key (GET /v3/public/catalog/markets/{id}/book).
+    const read = requestJson<any>(`${novigHost()}/v3/public/catalog/markets/${encodeURIComponent(marketId)}/book?depth=5`, { timeoutMs: NOVIG_BOOK_TIMEOUT_MS, retries: 0 })
+    this.books.set(marketId, { at: now, read })
+    // A failed read is not kept: the next quote asks again.
+    read.catch(() => { if (this.books.get(marketId)?.read === read) this.books.delete(marketId) })
+    if (this.books.size > 400) for (const [id, b] of this.books) if (now - b.at >= NOVIG_BOOK_TTL_MS) this.books.delete(id)
+    return read
   }
 
   async state(): Promise<VenueState> {
@@ -272,10 +294,53 @@ export class NovigVenue implements Venue {
     return items.find((f) => f.clientId === clientOrderId)?.orderId ?? null
   }
 
+  // ── Combo requests (docs.novig.com/api/rfq, read 2026-12-21) ──────────
+  // Production only: Novig's paper site has no combo requests. The bots'
+  // subaccount quotes as a maker once registered; registering again is safe
+  // and gives the same id.
+  rfqReady(): string | null {
+    if (!this.configured()) return 'Make a Novig trading key on Settings, Keys first.'
+    if (novigEnvironment() !== 'production') return "Novig's combo requests run on Production only; the saved Novig key is for Paper."
+    return null
+  }
+  async registerMaker(): Promise<string> {
+    const r = await this.trading<{ makerId?: string }>('POST', '/rfq/v3/maker')
+    return String(r?.makerId ?? '')
+  }
+  // The combo request socket, signed like any route (GET /rfq/v3/ws).
+  rfqSocket(): { url: string; headers: Record<string, string> } {
+    const keyId = vault.get('novig.tradingKeyId')
+    const pem = vault.get('novig.tradingKeyPem')
+    if (!keyId || !pem) throw new Error('No Novig trading key is saved; make one on Settings, Keys.')
+    const path = '/rfq/v3/ws'
+    return { url: `${novigHost().replace(/^http/, 'ws')}${path}`, headers: novigHeaders(novigKey(pem), keyId, 'GET', path, '', '', Date.now()) }
+  }
+  // A made parlay's result from Novig's list of executions, newest first:
+  // 'loss' is the requester's loss (our win). Null until it is graded.
+  async rfqResult(rfqId: string): Promise<string | null> {
+    let after: string | undefined
+    for (let page = 0; page < 5; page++) {
+      const res = await this.trading<any>('GET', '/rfq/v3/executions', { limit: 100, after })
+      const items: any[] = Array.isArray(res) ? res : res?.items ?? res?.executions ?? []
+      const hit = items.find((x) => String(x?.rfqId ?? x?.rfq_id ?? '') === rfqId)
+      if (hit) { const r = hit.result ?? hit.status ?? null; return r === null || r === undefined ? null : String(r).toLowerCase() }
+      after = typeof res?.next === 'string' && res.next ? res.next : undefined
+      if (!after || !items.length) return null
+    }
+    return null
+  }
+
   // How the outcome we hold settled: our side when it won, the other side
   // when it lost. A push or a fair price settlement is left open and named in
   // the log by the caller, since it is neither a win nor a loss.
   async settlement(contract: string, side?: ContractSide): Promise<ContractSide | null> {
+    // A parlay made on a combo request ('rfq:<id>', held NO against the
+    // requester): the requester's loss is NO, a win YES; anything else (a void
+    // or a fair price share) stays open to be read by hand.
+    if (contract.startsWith(RFQ_PREFIX)) {
+      const r = await this.rfqResult(contract.slice(RFQ_PREFIX.length))
+      return r === 'loss' || r === 'lost' ? 'no' : r === 'win' || r === 'won' ? 'yes' : null
+    }
     const res = await this.trading<any>('GET', '/v3/history/positions', { outcome: contract, status: 'SETTLED', limit: 50 })
     const items: any[] = Array.isArray(res) ? res : res?.items ?? []
     const r = String(items[0]?.result ?? 'TBD')

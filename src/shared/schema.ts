@@ -27,10 +27,18 @@ export const ProviderId = z.enum(['anthropic', 'openai', 'xai', 'ollama'])
 // Threes made (3PM, Kalshi KXNBA3PT) joined 2026-12-15 when the feed added the
 // 3pm_ ladder; bots saved before then have both threes sides switched off
 // once (store/settings.ts, migrateThrees) so none starts trading them unasked.
-export const PropSide = z.enum(['PTS over', 'PTS under', 'REB over', 'REB under', 'AST over', 'AST under', '3PM over', '3PM under'])
+// The NFL stats joined 2026-12-28: over 71 games, in game rushing yards made
+// 11c a contract at 8 points or more while the other three stats lost 2c, and
+// no setting could buy one without the others. A side is only ever switched
+// off by the user, so bots saved before then keep buying every NFL stat.
+export const NBA_PROP_SIDES = ['PTS over', 'PTS under', 'REB over', 'REB under', 'AST over', 'AST under', '3PM over', '3PM under'] as const
+export const NFL_PROP_SIDES = ['RUSH YDS over', 'RUSH YDS under', 'REC YDS over', 'REC YDS under', 'CATCHES over', 'CATCHES under', 'PASS YDS over', 'PASS YDS under'] as const
+export const PropSide = z.enum([...NBA_PROP_SIDES, ...NFL_PROP_SIDES])
 export type PropSide = z.infer<typeof PropSide>
 
-export const TradeableLabel = z.enum(['PRICE_GAP', 'RATING_Q', 'LEAN', 'TAIL_RUNG', 'ROLE_Q', 'MEASURED'])
+// COMEBACK (2026-12-22): an NFL team behind, from /v1/nfl/live on every tick,
+// read only by a bot that lists it (normalize.ts nflComebacks).
+export const TradeableLabel = z.enum(['PRICE_GAP', 'RATING_Q', 'LEAN', 'TAIL_RUNG', 'ROLE_Q', 'MEASURED', 'COMEBACK'])
 export const NEVER_TRADE_LABELS = ['ILLIQUID', 'ROLE_PRICED', 'UNPRICED', 'NONE'] as const
 
 const usd = z.number().min(0)
@@ -57,6 +65,12 @@ export const AccountSettings = z.object({
   // lose more than this today, however many are switched on.
   accountDailyDrawdownUsd: usd,
   accountMaxOpenExposureUsd: usd,
+  // The most of the account on one game, every live bot together, as a share
+  // of equity (2026-12-20: "good with large losses and daily action but
+  // not so much risked on one game"). Each bot's own game share counted only
+  // its own trades, so seven bots could each put 35% on one game. December
+  // replayed at 10% across bots lost about half as much.
+  accountMaxGamePct: z.number().min(0).max(1).default(0.1),
   // Novig's own cap on open real money (2026-12-02: real money on Novig
   // the first night it could trade, starting at $25). Inside the account cap.
   novigMaxOpenUsd: usd.default(25),
@@ -184,6 +198,16 @@ export const BotSettings = z.object({
     // side bought, in cents. null is no limit. With a limit set, a book whose
     // bid cannot be read is refused. Kalshi books only.
     maxSpreadC: z.number().int().min(1).max(50).nullable().default(null),
+    // The middle of the book on the side bought, (bid + ask) / 2 in cents,
+    // inside this band (2026-12-24, the second half unders test: "the middle
+    // of the book is between 5 and 95 cents"). A bid that cannot be read is
+    // refused. Null is no limit. Kalshi books only.
+    midBandC: z.tuple([cents, cents]).nullable().default(null),
+    // In game NBA props priced only by this c2 build (2026-12-24: "the number
+    // comes from c2 build v16"; rows on another build do not count in the
+    // test). Matched without case; a row with no build is refused. Null takes
+    // any build.
+    c2Build: z.string().min(1).max(40).nullable().default(null),
     // When the ask is above what the play is worth (2026-11-21): 'take'
     // skips it; 'bid' places a buy below the ask at the highest price that
     // still clears the minimum edge, and leaves it there for bidRestS seconds
@@ -214,7 +238,7 @@ export const BotSettings = z.object({
     // props from 24 November, room 2 lost 14.7c a contract over 52 and room 3
     // lost 10.4c over 62, the same in live, paper and passed over plays; room
     // 0 to 1 and 4 or more were about even. On the live bot skipping them took
-    // assist unders from -$34.23 over 54 to -$1.28 over 35. A count that
+    // assist unders from a clear loss over 54 trades to about even over 35. A count that
     // cannot be read refuses the under. Null is off.
     // Which chance every check of this bot reads (2026-12-17: "lean on the
     // API's numbers"). 'honest' is the API's chance after the honest check
@@ -223,6 +247,10 @@ export const BotSettings = z.object({
     // honest ones sat 11 points under.
     number: z.enum(['honest', 'api']).default('honest'),
     astUnderRoomOff: z.tuple([z.number().int().min(0).max(20), z.number().int().min(0).max(20)]).nullable().default(null),
+    // NBA in game spreads and prop unders skipped in the 4th quarter or
+    // overtime while the game is within this many points (2026-12-18). Null
+    // is off.
+    closeQ4Within: z.number().int().min(1).max(30).nullable().default(null),
     // 'join' (2026-12-12: "see if we can get in limit orders ... at a
     // lower price"): when the ask passes, bid joinC cents under it first and
     // wait up to bidRestS seconds (a pregame bid never waits past the start);
@@ -247,7 +275,19 @@ export const BotSettings = z.object({
     // 'kelly' sizes by the edge, so a trade with no edge is sized at nothing.
     // 'flat' makes every trade the largest trade amount, whatever the edge,
     // still held to the balance, the contract limit and the game cap.
-    sizing: z.enum(['kelly', 'flat']).default('kelly')
+    sizing: z.enum(['kelly', 'flat']).default('kelly'),
+    // Flat sizing only (2026-12-20, shared/trends.ts): twice the flat amount
+    // on a play of a proven trend, the flat amount on everything else.
+    doubleOnTrends: z.boolean().default(false),
+    // Exactly this many contracts on every trade (2026-12-24: "buy 10
+    // contracts every time"), whatever the price or the edge. Set, it replaces
+    // the sizing above and the largest trade amount; the contract limit, the
+    // game cap and the account limits still hold. Null sizes as above.
+    fixedContracts: z.number().int().min(1).max(1000).nullable().default(null),
+    // No cap on one game for this bot (2026-12-24: "turn off your other
+    // filters for this bot, including the one game cap"). Paper bots only: a
+    // live bot is always held to its game cap.
+    noGameCap: z.boolean().default(false)
   }),
 
   // How a position is closed (2026-11-16). The engine acts on every mode; a
@@ -295,6 +335,12 @@ export const BotSettings = z.object({
     // One entry a game, all day: once the bot has bought on a game it never
     // buys on that game again, even after it has sold out.
     oneEntryPerGame: z.boolean().default(false),
+    // One entry per player and stat a game, all day (2026-12-24: "one entry
+    // per player and stat each game, at the first look that qualifies"): once
+    // the bot has bought any line of a player's stat on a game it never buys
+    // that player's stat on that game again. With several lines passing in
+    // one look, the biggest gap goes first, as every look is sorted.
+    onePerPlayerStat: z.boolean().default(false),
     // One add to a team the bot already holds (2026-12-13: "need to
     // be able to stack things that look good like in Atlanta"). Set, a bot
     // holding a contract may buy that same contract and side once more on the

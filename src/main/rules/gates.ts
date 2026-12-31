@@ -4,13 +4,14 @@
 // traded, which is how the 2026-07-23 silent slate would have been caught.
 import { createHash } from 'node:crypto'
 import { tradingDay } from '@shared/day'
-import { NEVER_TRADE_LABELS, type AccountSettings, type BotSettings, type Quarter, type VenueId } from '@shared/schema'
+import { NBA_PROP_SIDES, NEVER_TRADE_LABELS, NFL_PROP_SIDES, type AccountSettings, type BotSettings, type Quarter, type VenueId } from '@shared/schema'
 import { isOurPick, isTeamPlay, minutesIntoQuarter, quarterOf, teamWinP, type ContractSide, type Signal, type VenueQuote } from '@shared/signal'
 import { botVenues, type RealVenue } from '@shared/venues'
 import { assistRoom, freshNumbers, isNearEven, ladderPrefix } from '@shared/proprungs'
+import { TREND_MULT, type TrendVerdict } from '@shared/trends'
 import { breakevenProb, evCents, kalshiFee } from './fees'
 import { resolveSide } from './side'
-import { opposedBy, type Position } from './stance'
+import { opposedBy, sameBetAs, type Position } from './stance'
 
 export interface VenueState {
   // Usable balance in dollars, null when the venue could not be read.
@@ -34,8 +35,13 @@ export interface GateContext {
   othersHoldLive?: ReadonlyMap<string, string>
   // This bot's open positions on this game.
   gamePositions: readonly Position[]
+  // Other bots' open real money positions on this game, so two live bots
+  // never hold one bet at once, in game too (2026-12-20).
+  othersLivePositions?: readonly (Position & { botName: string })[]
   // Open cost already committed on this game by this bot, in dollars.
   gameExposureUsd: number
+  // Open real money on this game across every live bot, in dollars.
+  accountGameExposureUsd?: number
   accountOpenExposureUsd: number
   // Real money open on Novig, against the account's Novig cap.
   novigOpenUsd?: number
@@ -49,6 +55,9 @@ export interface GateContext {
   cancelledToday?: number
   // Entries holding contracts by this bot on this game today, for one entry a game.
   gameEntriesToday?: number
+  // The player and stat line this bot already bought on this game today, for
+  // guards.onePerPlayerStat (its ticker), or null.
+  playerStatEntered?: string | null
   // Adds this bot sent on this game today that were not refused or cancelled
   // unfilled (guards.add), so one add a game holds even while it rests.
   addsToday?: number
@@ -58,6 +67,12 @@ export interface GateContext {
   // Orders on this play today that rested on the book, so a bot that bids
   // first takes the ask after its bid has had its wait.
   restedToday?: number
+  // The play's trend record (shared/trends.ts), for a bot that doubles on
+  // proven trends. Null when its kind has too few trades to judge.
+  trend?: TrendVerdict | null
+  // Whether a doubled trade is already open or bought today on this game, by
+  // any bot. One doubled play a game (2026-12-20).
+  trendDoubledOnGame?: boolean
 }
 
 export interface TradeDecision {
@@ -82,6 +97,10 @@ export interface TradeDecision {
   join?: { askC: number }
   // One add to a contract and side the bot already holds (guards.add).
   add?: true
+  // Staked twice the flat amount on a proven trend.
+  doubled?: true
+  // The book on our side at the route, in cents, for the ticket.
+  book?: { askC: number | null; bidC: number | null; askSize?: number | null }
   audit: string[]
 }
 
@@ -111,12 +130,17 @@ interface Candidate {
 // bot could never take costs nothing, and evaluate() runs them again so the
 // two can never disagree.
 // A player prop's stat and side, as 'REB under', from the Kalshi ticker
-// (KXNBAREB-...) and the side the prop takes. Null when either cannot be read.
+// (KXNBAREB-..., KXNFLRSHYDS-...) and the side the prop takes. Null when
+// either cannot be read. Kalshi's threes series is 3PT; the setting names it
+// 3PM, threes made.
+const PROP_STAT: Record<string, string> = {
+  KXNBAPTS: 'PTS', KXNBAREB: 'REB', KXNBAAST: 'AST', KXNBA3PT: '3PM',
+  KXNFLRSHYDS: 'RUSH YDS', KXNFLRECYDS: 'REC YDS', KXNFLREC: 'CATCHES', KXNFLPASSYDS: 'PASS YDS'
+}
 export function propSideOf(signal: Pick<Signal, 'key' | 'quotes' | 'prop'>): string | null {
   if (!signal.prop) return null
-  const ticker = [signal.key, ...signal.quotes.map((q) => q.contract)].map((s) => /KXNBA(PTS|REB|AST|3PT)-/.exec(s ?? '')).find(Boolean)
-  // Kalshi's threes series is 3PT; the setting names it 3PM, threes made.
-  return ticker ? `${ticker[1] === '3PT' ? '3PM' : ticker[1]} ${signal.prop.over ? 'over' : 'under'}` : null
+  const stat = [signal.key, ...signal.quotes.map((q) => q.contract)].map((s) => PROP_STAT[/KXN(?:BA|FL)[A-Z0-9]+(?=-)/.exec(s ?? '')?.[0] ?? '']).find(Boolean)
+  return stat ? `${stat} ${signal.prop.over ? 'over' : 'under'}` : null
 }
 
 export function preGates(signal: Signal, bot: BotSettings, account: AccountSettings, ctx: GateContext): SkipDecision | null {
@@ -146,6 +170,15 @@ export function preGates(signal: Signal, bot: BotSettings, account: AccountSetti
   // The bot that runs first keeps it; paper bots are never held back.
   const holder = live && signal.phase === 'pregame' ? ctx.othersHoldLive?.get(signal.key) : undefined
   if (holder) return skip('held_by_other_bot', `${holder} already holds this pick with real money`)
+  // The same bet under any name, pregame or in game (2026-12-20: an in
+  // game bot bought BUF to win while a pregame bot held BUF wins, 10 times in
+  // December one bet was held twice by two live bots).
+  if (live && ctx.othersLivePositions?.length) {
+    for (const q of signal.quotes) {
+      const other = sameBetAs({ contract: q.contract, side: q.side }, ctx.othersLivePositions) as (Position & { botName: string }) | null
+      if (other) return skip('held_by_other_bot', `${other.botName} already holds this bet with real money (${other.side.toUpperCase()} ${other.contract})`)
+    }
+  }
 
   // 3. Labels. Some are shown by the API and never ranked; no setting can
   // allow them.
@@ -162,7 +195,12 @@ export function preGates(signal: Signal, bot: BotSettings, account: AccountSetti
   }
   // Prop stats and sides switched off (2026-11-24). A prop whose stat or side
   // cannot be read is refused while any side is off, rather than guessed.
-  if (signal.lane === 'PROP' && bot.market.propSidesOff.length) {
+  // Each sport's switches hold that sport's props alone. Before 2026-12-20 an
+  // NFL prop's stat read as unknown and was refused: threes off on every bot
+  // (12-15) stopped every live NFL prop from 12-17, the second setting
+  // silently cancelling the first.
+  const ownSides: readonly string[] = signal.sport === 'NBA' ? NBA_PROP_SIDES : signal.sport === 'NFL' ? NFL_PROP_SIDES : []
+  if (signal.lane === 'PROP' && bot.market.propSidesOff.some((s) => ownSides.includes(s))) {
     const side = propSideOf(signal)
     if (side === null) return skip('prop_side_off', 'stat or side unknown')
     if ((bot.market.propSidesOff as string[]).includes(side)) return skip('prop_side_off', side)
@@ -187,6 +225,17 @@ export function preGates(signal: Signal, bot: BotSettings, account: AccountSetti
     const f = freshNumbers(signal.prop, ctx.now)
     if (!f.ok) return skip('stale_numbers', f.why)
   }
+  // Only one c2 build (2026-12-24, entry.c2Build): a test counts rows on the
+  // build it was set for, and a row on any other build, or none, is refused.
+  const build = bot.entry.c2Build
+  if (build && signal.lane === 'PROP' && signal.sport === 'NBA' && signal.phase === 'live') {
+    const has = signal.prop?.build ?? null
+    if (!has || has.trim().toLowerCase() !== build.trim().toLowerCase()) return skip('c2_build', has ? `priced by c2 build ${has}, this bot takes ${build} only` : `no c2 build on the row, this bot takes ${build} only`)
+  }
+  // One entry per player and stat a game (2026-12-24, guards.onePerPlayerStat).
+  if (bot.guards.onePerPlayerStat && signal.lane === 'PROP' && ctx.playerStatEntered) {
+    return skip('player_stat_entered', `already bought ${ctx.playerStatEntered} on this game`)
+  }
   // In game prop unders only early in a quarter (2026-11-24).
   const early = bot.entry.underFirstMin
   if (early !== null && signal.lane === 'PROP' && signal.phase === 'live' && signal.prop && !signal.prop.over) {
@@ -200,6 +249,17 @@ export function preGates(signal: Signal, bot: BotSettings, account: AccountSetti
     const room = assistRoom(signal.prop)
     if (room === null) return skip('ast_under_room', 'his assists so far are not known')
     if (room >= roomOff[0] && room <= roomOff[1]) return skip('ast_under_room', `${room} more assists and the under still wins; skipped at ${roomOff[0]} to ${roomOff[1]}`)
+  }
+  // NBA spreads and prop unders in a close 4th quarter (or overtime) lose:
+  // the 12-15 replay had spreads -15.9c a contract over 98 buys within 6 in
+  // the 4th, prop unders -5.9c; on 12-17 Edgecombe under 14.5 lost in a 3
+  // point 4th. The margin is the game's, from the player's team for a prop.
+  const close = bot.entry.closeQ4Within
+  const closeKind = signal.lane === 'SPREAD' || (signal.lane === 'PROP' && signal.prop != null && !signal.prop.over)
+  if (close !== null && closeKind && signal.sport === 'NBA' && signal.phase === 'live' && (signal.clock?.period ?? 0) >= 4) {
+    const lead = signal.lane === 'PROP' ? signal.prop?.teamLead ?? null : signal.team?.lead ?? null
+    if (lead === null) return skip('close_game', 'the 4th quarter, and the score is not known')
+    if (Math.abs(lead) <= close) return skip('close_game', `the 4th quarter with the game within ${Math.abs(lead)}; skipped within ${close}`)
   }
   if (bot.entry.requireTrigger && !signal.trigger) return skip('no_trigger')
 
@@ -270,10 +330,12 @@ export function preGates(signal: Signal, bot: BotSettings, account: AccountSetti
       if (p === null) return skip('favorite_unknown')
       if (p < 0.5) return skip('not_favorite', `${(p * 100).toFixed(0)}% to win`)
     }
-    // The score limit reads NBA only, the one feed that carries the score; an
-    // NBA play whose score is missing is refused, other sports are not held
-    // to a score they never publish.
-    const most = signal.sport === 'NBA' ? maxTrailingFor(signal, bot) : null
+    // The score limit reads NBA, the one feed that carries the score on every
+    // play, and an NFL comeback (2026-12-22), which carries it from
+    // /v1/nfl/live; an NBA play whose score is missing is refused, other
+    // plays are not held to a score they never publish.
+    const scored = signal.sport === 'NBA' || (signal.sport === 'NFL' && signal.label === 'COMEBACK')
+    const most = scored ? maxTrailingFor(signal, bot) : null
     if (most !== null) {
       const lead = signal.team?.lead ?? null
       if (lead === null) return skip('score_unknown')
@@ -296,6 +358,10 @@ export function preGates(signal: Signal, bot: BotSettings, account: AccountSetti
     if (bot.guards.onePositionPerMarket) {
       const held = ctx.openMarketKeys.has(signal.key) ? signal.key : signal.quotes.find((q) => ctx.openMarketKeys.has(q.contract))?.contract
       if (held) return skip('position_open', held)
+      for (const q of signal.quotes) {
+        const twin = sameBetAs({ contract: q.contract, side: q.side }, ctx.gamePositions)
+        if (twin) return skip('position_open', `already holds this bet as ${twin.side.toUpperCase()} ${twin.contract}`)
+      }
     }
     if (bot.guards.oneEntryPerGame && (ctx.gameEntriesToday ?? 0) > 0) return skip('game_entered', `${ctx.gameEntriesToday} entry today`)
   }
@@ -427,7 +493,7 @@ export function evaluate(signal: Signal, bot: BotSettings, account: AccountSetti
   }
   if (!join) audit.push(bidC !== undefined
     ? `route ${quote.venue} ask ${(quote.ask * 100).toFixed(0)}c is above the play's value; bid ${bidC}c and wait up to ${bot.entry.bidRestS}s, ev ${ev.toFixed(2)}c with the resting fee`
-    : `route ${quote.venue} ask ${(quote.ask * 100).toFixed(0)}c age ${quote.priceAgeS}s ev ${ev.toFixed(2)}c`)
+    : `route ${quote.venue} ask ${(quote.ask * 100).toFixed(0)}c${quote.bid != null ? ` bid ${(quote.bid * 100).toFixed(0)}c` : ''} age ${quote.priceAgeS}s ev ${ev.toFixed(2)}c`)
   // The other venues it was weighed against, when there were any.
   if ((best.compared?.length ?? 0) > 1) audit.push(`compared ${best.compared!.join('; ')}`)
 
@@ -435,13 +501,32 @@ export function evaluate(signal: Signal, bot: BotSettings, account: AccountSetti
   // or flat, the largest trade amount every time.
   const venue: VenueId = live ? quote.venue : 'paper'
   const state = ctx.venues[venue]
-  const bankroll = bot.size.bankrollUsd > 0 ? bot.size.bankrollUsd : (state?.balanceUsd ?? 0)
+  // Paper never runs out (2026-11-20): one paper bot holding the whole paper
+  // balance must not stop the others (12-18: Pregame Props Data held $1,281
+  // open and three other paper bots passed 183 plays for no bankroll), so a
+  // paper bot sizes against at least the starting balance.
+  const floorUsd = venue === 'paper' ? account.venues.paper.startingBalanceUsd : 0
+  const bankroll = bot.size.bankrollUsd > 0 ? bot.size.bankrollUsd : Math.max(state?.balanceUsd ?? 0, floorUsd)
   if (bankroll <= 0) return skip('no_bankroll', venue)
   let sizeUsd: number
   let wantUsd: number
-  if (bot.size.sizing === 'flat') {
-    sizeUsd = wantUsd = Math.min(bot.size.maxTradeUsd, bankroll)
+  let doubled = false
+  const fixed = bot.size.fixedContracts
+  if (fixed != null) {
+    // Exactly this many contracts (size.fixedContracts), costed at the price
+    // paid; the contract limit and the caps below still hold.
+    sizeUsd = wantUsd = (fixed * payC) / 100
+    audit.push(`size fixed ${fixed} contracts`)
+  } else if (bot.size.sizing === 'flat') {
+    // Twice the flat amount on a proven trend (shared/trends.ts), still held
+    // to the balance, the contract limit, the game cap and the account limit.
+    // One doubled play a game: a second proven play on a game already doubled
+    // is bought at the flat amount.
+    const trend = bot.size.doubleOnTrends ? ctx.trend ?? null : null
+    doubled = Boolean(trend?.proven) && !ctx.trendDoubledOnGame
+    sizeUsd = wantUsd = Math.min(bot.size.maxTradeUsd * (doubled ? TREND_MULT : 1), bankroll)
     audit.push(`size flat $${sizeUsd.toFixed(2)}`)
+    if (trend) audit.push(`trend ${trend.key}: ${trend.n} trades over ${trend.games} games, ${trend.perContractC >= 0 ? '+' : ''}${trend.perContractC.toFixed(1)}c a contract, ${trend.z.toFixed(1)} standard errors by game, ${doubled ? `proven, stake x${TREND_MULT}` : trend.proven ? 'proven, but this game already has its doubled play, flat stake' : 'not proven, flat stake'}`)
   } else {
     // The API's own Kelly when it publishes one; otherwise binary Kelly on the
     // calibrated probability at the price we would pay: (p - c) / (1 - c).
@@ -457,24 +542,37 @@ export function evaluate(signal: Signal, bot: BotSettings, account: AccountSetti
     audit.push(`size kelly ${(rawKelly * 100).toFixed(1)}% of the bankroll on the honest chance, x${bot.size.kellyMultiplier}: $${(kelly * bankroll).toFixed(2)}${kelly * bankroll > bot.size.maxTradeUsd ? `, held to the $${bot.size.maxTradeUsd} largest trade` : ''}`)
     if (sizeUsd > 0 && sizeUsd < bot.size.minTradeUsd) sizeUsd = Math.min(bot.size.minTradeUsd, bot.size.maxTradeUsd)
   }
-  if (add && sizeUsd > add.maxUsd) { audit.push(`size held to the $${add.maxUsd} an add may cost`); sizeUsd = add.maxUsd }
-  if (state?.balanceUsd !== null && state?.balanceUsd !== undefined) sizeUsd = Math.min(sizeUsd, state.balanceUsd)
+  if (fixed == null && add && sizeUsd > add.maxUsd) { audit.push(`size held to the $${add.maxUsd} an add may cost`); sizeUsd = add.maxUsd }
+  if (venue !== 'paper' && state?.balanceUsd !== null && state?.balanceUsd !== undefined) sizeUsd = Math.min(sizeUsd, state.balanceUsd)
   if (live && venue === 'novig') {
     const room = account.novigMaxOpenUsd - (ctx.novigOpenUsd ?? 0)
     if (sizeUsd > room) { audit.push(`size held to the $${room.toFixed(2)} left under the $${account.novigMaxOpenUsd} Novig cap`); sizeUsd = room }
   }
+  // A fixed size is never cut to a part of itself: what it cannot buy whole
+  // on a live balance or under the Novig cap, it does not buy.
+  if (fixed != null && sizeUsd < wantUsd - 0.005) return skip('size_too_small', `${fixed} contracts at ${payC}c is $${wantUsd.toFixed(2)}, $${sizeUsd.toFixed(2)} available`)
   if (Math.abs(sizeUsd - wantUsd) > 0.005) audit.push(`size band: ${bot.size.sizing} $${wantUsd.toFixed(2)} -> $${sizeUsd.toFixed(2)}`)
 
   const limitPriceC = payC
-  const contracts = Math.min(Math.floor((sizeUsd * 100) / limitPriceC), bot.size.maxContracts)
+  const contracts = Math.min(fixed ?? Math.floor((sizeUsd * 100) / limitPriceC), bot.size.maxContracts)
   if (contracts < 1) return skip('size_too_small', `$${sizeUsd.toFixed(2)} at ${limitPriceC}c`)
   const costUsd = (contracts * limitPriceC) / 100
 
   // 10. Exposure caps, per game and per account. Fail closed on the cap.
   const equity = state?.equityUsd ?? bankroll
   const gameCap = Math.max(5, bot.size.maxGameEquityPct * equity)
-  if (ctx.gameExposureUsd + costUsd > gameCap) {
+  // A paper bot may go without a game cap (size.noGameCap); a live bot never.
+  if (!(venue === 'paper' && bot.size.noGameCap) && ctx.gameExposureUsd + costUsd > gameCap) {
     return skip('game_cap', `$${ctx.gameExposureUsd.toFixed(2)} + $${costUsd.toFixed(2)} > $${gameCap.toFixed(2)}`)
+  }
+  // One game across every live bot (2026-12-20).
+  if (live && account.accountMaxGamePct > 0) {
+    // A share of the whole account, every real venue's equity together, as
+    // the money on the game is every venue's too.
+    const whole = (['kalshi', 'novig', 'polymarket'] as const).reduce((s, v) => s + (ctx.venues[v]?.equityUsd ?? 0), 0)
+    const cap = Math.max(5, account.accountMaxGamePct * (whole > 0 ? whole : equity))
+    const held = ctx.accountGameExposureUsd ?? 0
+    if (held + costUsd > cap) return skip('account_game_cap', `every bot together: $${held.toFixed(2)} + $${costUsd.toFixed(2)} > $${cap.toFixed(2)} on this game`)
   }
   if (live && ctx.accountOpenExposureUsd + costUsd > account.accountMaxOpenExposureUsd) {
     return skip('account_exposure', `$${(ctx.accountOpenExposureUsd + costUsd).toFixed(2)}`)
@@ -500,6 +598,8 @@ export function evaluate(signal: Signal, bot: BotSettings, account: AccountSetti
     ...(bidC !== undefined ? { rest: true } : {}),
     ...(join ? { join } : {}),
     ...(add ? { add: true as const } : {}),
+    ...(doubled ? { doubled: true as const } : {}),
+    book: { askC: Math.round(quote.ask * 1000) / 10, bidC: quote.bid == null ? null : Math.round(quote.bid * 1000) / 10, askSize: quote.askSize ?? null },
     audit
   }
 }
@@ -549,6 +649,13 @@ function route(
       const widthC = Math.round((q.ask - q.bid) * 100)
       if (widthC > bot.entry.maxSpreadC) { reasons.push(`${q.venue}:book ${widthC}c wide`); continue }
     }
+    // The middle of the book (entry.midBandC), on the side bought.
+    const midBand = bot.entry.midBandC
+    if (midBand) {
+      if (q.bid === null || q.bid === undefined) { reasons.push(`${q.venue}:no bid for the middle`); continue }
+      const midC = ((q.ask + q.bid) / 2) * 100
+      if (midC < midBand[0] || midC > midBand[1]) { reasons.push(`${q.venue}:middle ${midC.toFixed(1)}c`); continue }
+    }
     const askC = q.ask * 100
     const [lo, hi] = bot.entry.priceBandC
     // Overpriced: a bot that bids looks for a price below the ask that has
@@ -562,8 +669,8 @@ function route(
     if (askC < lo) { reasons.push(`${q.venue}:band ${askC.toFixed(0)}c`); continue }
     if (askC > hi) { tryBid(`${q.venue}:band ${askC.toFixed(0)}c`); continue }
     // The minimum edge holds on the venue that would be traded, not only on
-    // the best price anywhere. A bot buying our pick uses neither minimum;
-    // its EV is still worked out, for the record and to pick the venue.
+    // the best price anywhere. A bot buying our pick uses neither minimum,
+    // but it never buys at a negative EV.
     const pick = bot.entry.basis === 'pick'
     const edgePp = (signal.ourP! - q.ask) * 100
     if (!pick && edgePp < bot.entry.minEdgePp) { tryBid(`${q.venue}:edge ${edgePp.toFixed(1)}pp`); continue }
@@ -573,7 +680,9 @@ function route(
     // The measured overconfidence haircut, then net EV after this venue's fee.
     const pCal = q.ask + (signal.ourP! - q.ask) * bot.entry.edgeHaircut
     const ev = evCents(pCal, q.ask, q.venue, q.feeRate)
-    if (!pick && ev < bot.entry.minEvCents) { tryBid(`${q.venue}:ev ${ev.toFixed(2)}c`); continue }
+    // No bot buys at a negative EV, a pick bot included (2026-12-18: NBA
+    // Pregame bought DEN at 61.5c on a 53.6% chance, -4.7c a contract).
+    if (ev < (pick ? 0 : Math.max(0, bot.entry.minEvCents))) { tryBid(`${q.venue}:ev ${ev.toFixed(2)}c`); continue }
     passed.push(`${q.venue} ${askC.toFixed(1)}c ev ${ev.toFixed(2)}c`)
     if (!best || ev > best.ev) best = { quote: { ...q, ask: q.ask }, pCal, ev }
   }
@@ -584,7 +693,8 @@ function route(
 
 // The highest price below the ask, inside the band, where a resting buy still
 // clears the bot's minimum edge (or a pick bot's gap) and, after the haircut
-// and Kalshi's resting fee, its minimum EV. Null when no price does.
+// and Kalshi's resting fee, its minimum EV (zero for a pick bot). Null when no
+// price does.
 // The bid a bot that bids first sends under an ask that passed, or why it
 // takes the ask now: its bid on this play has already had its wait today, the
 // start is too close for a wait, or there is no price under the ask.
@@ -610,7 +720,7 @@ export function bidPrice(chance: number, askC: number, bot: BotSettings): { c: n
     const p = c / 100
     const pCal = p + (chance - p) * bot.entry.edgeHaircut
     const ev = (pCal - p - kalshiFee(p, 1, false)) * 100
-    if (pick || ev >= bot.entry.minEvCents) return { c, pCal, ev }
+    if (ev >= (pick ? 0 : Math.max(0, bot.entry.minEvCents))) return { c, pCal, ev }
   }
   return null
 }
